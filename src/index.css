@@ -1,0 +1,54 @@
+@import url('https://fonts.googleapis.com/css2?family=Oswald:wght@400;500;600;700&family=Open+Sans:wght@400;500;600;700&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Base palette - space-separated H S L for Tailwind */
+  --background: 40 33% 97%;
+  --foreground: 30 10% 15%;
+  --card: 0 0% 100%;
+  --primary: 120 35% 30%;
+  --primary-foreground: 0 0% 100%;
+  --secondary: 45 85% 50%;
+  --secondary-foreground: 30 10% 15%;
+  --muted: 40 20% 92%;
+  --muted-foreground: 30 8% 45%;
+  --accent: 25 70% 45%;
+  --accent-foreground: 0 0% 100%;
+  --border: 40 15% 85%;
+  --ring: 120 35% 30%;
+  --radius: 0.5rem;
+
+  /* Zoo palette */
+  --zoo-brown: 25 30% 25%;
+  --zoo-brown-foreground: 0 0% 100%;
+  --zoo-olive: 80 25% 40%;
+  --zoo-gold: 45 85% 50%;
+  --zoo-cream: 40 33% 95%;
+  --zoo-dark: 30 10% 12%;
+  --zoo-dark-foreground: 40 20% 90%;
+}
+
+@layer base {
+  html {
+    height: 100%;
+  }
+  body {
+    @apply font-body text-foreground antialiased;
+    min-height: 100%;
+    background-color: hsl(var(--background));
+  }
+  #root {
+    min-height: 100%;
+  }
+  h1, h2, h3, h4, h5, h6 {
+    @apply font-heading;
+  }
+}
+
+/* Focus ring for accessibility */
+*:focus-visible {
+  @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
+}
