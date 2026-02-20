@@ -1,5 +1,4 @@
 # Dependencies
-.cursor/
 node_modules/
 
 # Build
@@ -17,5 +16,7 @@ dist/
 *.swp
 *.swo
 
+
+
+.cursor/
 *.yml
-*.md
