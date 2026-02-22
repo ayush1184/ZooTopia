@@ -1,5 +1,4 @@
 import Header from './components/Header'
-import AnnouncementBar from './components/AnnouncementBar'
 import HeroBanner from './components/HeroBanner'
 import ZooHoursBar from './components/ZooHoursBar'
 import Experiences from './components/Experiences'
@@ -12,7 +11,6 @@ import Footer from './components/Footer'
 function App() {
   return (
     <div className="min-h-screen bg-background">
-      <AnnouncementBar />
       <Header />
       <main>
         <HeroBanner />
