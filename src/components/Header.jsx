@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
-import { Menu, X, LogOut } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { Menu, X, LogOut, Settings } from 'lucide-react'
 
 const USER_STORAGE_KEY = 'zootopia_user'
 
@@ -54,6 +55,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password, userType }),
+        credentials: 'include',
       })
       const data = await res.json().catch(() => ({}))
       if (res.ok) {
@@ -411,6 +413,7 @@ function SignUpModal({ isOpen, onClose }) {
 }
 
 export default function Header() {
+  const navigate = useNavigate()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [signInOpen, setSignInOpen] = useState(false)
   const [signUpOpen, setSignUpOpen] = useState(false)
@@ -439,10 +442,22 @@ export default function Header() {
     return () => document.removeEventListener('click', handleClickOutside)
   }, [avatarOpen])
 
-  function handleSignOut() {
+  async function handleSignOut() {
+    try {
+      await fetch('/api/signout', { method: 'POST', credentials: 'include' })
+    } catch {
+      // ignore
+    }
     setUser(null)
     setAvatarOpen(false)
     setMobileOpen(false)
+    navigate('/')
+  }
+
+  function handleOpenSettings() {
+    setAvatarOpen(false)
+    setMobileOpen(false)
+    navigate('/settings')
   }
 
   return (
@@ -475,19 +490,29 @@ export default function Header() {
                 {getInitials(user.username)}
               </button>
               {avatarOpen && (
-                <div className="absolute right-0 top-full mt-2 w-56 rounded-lg bg-card border border-border shadow-lg py-2 z-50">
-                  <div className="px-4 py-2 border-b border-border">
+                <div className="absolute right-0 top-full mt-2 w-56 rounded-lg bg-card border border-border shadow-lg py-2 z-50 flex flex-col overflow-visible">
+                  <div className="px-4 py-2 border-b border-border shrink-0">
                     <p className="text-sm font-medium text-foreground truncate">{user.username}</p>
                     <p className="text-xs text-muted-foreground capitalize">{user.role}</p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleSignOut}
-                    className="w-full flex items-center gap-2 px-4 py-2 text-sm text-foreground hover:bg-muted transition-colors"
-                  >
-                    <LogOut size={16} />
-                    Sign out
-                  </button>
+                  <div className="flex flex-col shrink-0">
+                    <button
+                      type="button"
+                      onClick={handleOpenSettings}
+                      className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-foreground hover:bg-muted transition-colors"
+                    >
+                      <Settings size={16} className="shrink-0" aria-hidden />
+                      <span>Settings</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-foreground hover:bg-muted transition-colors"
+                    >
+                      <LogOut size={16} className="shrink-0" aria-hidden />
+                      <span>Sign out</span>
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -565,6 +590,14 @@ export default function Header() {
                       <p className="text-xs text-muted-foreground capitalize">{user.role}</p>
                     </div>
                   </div>
+                  <button
+                    type="button"
+                    className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
+                    onClick={handleOpenSettings}
+                  >
+                    <Settings size={18} />
+                    Settings
+                  </button>
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"

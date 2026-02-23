@@ -1,9 +1,31 @@
 import 'dotenv/config';
 import http from 'http';
+import crypto from 'crypto';
 import mysql from 'mysql2/promise';
 import bcrypt from 'bcrypt';
 
 const port = Number(process.env.API_PORT) || 3001;
+const SESSION_COOKIE_NAME = 'sid';
+const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
+
+const sessions = new Map();
+
+function parseCookies(req) {
+  const raw = req.headers.cookie;
+  if (!raw) return {};
+  return Object.fromEntries(
+    raw.split(';').map((s) => {
+      const i = s.indexOf('=');
+      return [s.slice(0, i).trim(), s.slice(i + 1).trim()];
+    }),
+  );
+}
+
+function createSession(payload) {
+  const sid = crypto.randomBytes(16).toString('hex');
+  sessions.set(sid, { ...payload, createdAt: Date.now() });
+  return sid;
+}
 // When MySQL runs in Docker, connections from the host appear as 192.168.65.1.
 // The DB user must be allowed from that host (e.g. 'user'@'%' or 'user'@'192.168.65.1').
 const pool = mysql.createPool({
@@ -43,8 +65,9 @@ function readBody(req) {
   });
 }
 
-function jsonResponse(res, data, status = 200) {
-  res.writeHead(status, { 'Content-Type': 'application/json' });
+function jsonResponse(res, data, status = 200, extraHeaders = {}) {
+  const headers = { 'Content-Type': 'application/json', ...extraHeaders };
+  res.writeHead(status, headers);
   res.end(JSON.stringify(data));
 }
 
@@ -52,12 +75,27 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host}`);
   if (url.pathname === '/api/signup' && req.method === 'POST') {
     const response = await handleSignup(req);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/signin' && req.method === 'POST') {
     const response = await handleSignin(req);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(res, response.data, response.status, response.headers || {});
+    return;
+  }
+  if (url.pathname === '/api/me' && req.method === 'GET') {
+    const response = await handleMe(req);
+    jsonResponse(res, response.data, response.status, response.headers || {});
+    return;
+  }
+  if (url.pathname === '/api/signout' && req.method === 'POST') {
+    const response = await handleSignout(req);
+    jsonResponse(res, response.data, response.status, response.headers || {});
+    return;
+  }
+  if (url.pathname.startsWith('/api/admin/')) {
+    const response = await handleAdmin(req, url);
+    jsonResponse(res, response.data, response.status, response.headers || {});
     return;
   }
   jsonResponse(res, { error: 'Not found' }, 404);
@@ -231,6 +269,14 @@ async function handleSignin(req) {
           status: 404,
         };
       }
+      const sid = createSession({
+        user_account_id: user.user_account_id,
+        customer_id: user.customer_id,
+        worker_id: null,
+        username: username.trim(),
+        role: user.role,
+      });
+      const cookie = `${SESSION_COOKIE_NAME}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SEC}`;
       return {
         data: {
           success: true,
@@ -239,6 +285,7 @@ async function handleSignin(req) {
           customer_id: user.customer_id,
         },
         status: 200,
+        headers: { 'Set-Cookie': cookie },
       };
     }
 
@@ -249,6 +296,14 @@ async function handleSignin(req) {
           status: 404,
         };
       }
+      const sid = createSession({
+        user_account_id: user.user_account_id,
+        customer_id: null,
+        worker_id: user.worker_id,
+        username: username.trim(),
+        role: user.role,
+      });
+      const cookie = `${SESSION_COOKIE_NAME}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SEC}`;
       return {
         data: {
           success: true,
@@ -257,6 +312,7 @@ async function handleSignin(req) {
           worker_id: user.worker_id,
         },
         status: 200,
+        headers: { 'Set-Cookie': cookie },
       };
     }
   } catch (err) {
@@ -265,6 +321,438 @@ async function handleSignin(req) {
       data: { error: 'Sign in failed. Please try again.' },
       status: 500,
     };
+  } finally {
+    conn.release();
+  }
+}
+
+async function handleMe(req) {
+  const cookies = parseCookies(req);
+  const sid = cookies[SESSION_COOKIE_NAME];
+  if (!sid) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+  const session = sessions.get(sid);
+  if (!session) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    if (session.customer_id != null) {
+      const [rows] = await conn.execute(
+        `SELECT c.first_name, c.last_name, c.email, c.phone, c.registration_date, c.date_of_birth
+         FROM customer c WHERE c.customer_id = ?`,
+        [session.customer_id],
+      );
+      if (rows.length === 0) {
+        return { data: { error: 'Unauthorized' }, status: 401 };
+      }
+      const c = rows[0];
+      return {
+        data: {
+          type: 'customer',
+          username: session.username,
+          role: session.role,
+          customer_id: session.customer_id,
+          first_name: c.first_name,
+          last_name: c.last_name,
+          email: c.email,
+          phone: c.phone ?? null,
+          registration_date: c.registration_date ? String(c.registration_date) : null,
+          date_of_birth: c.date_of_birth ? String(c.date_of_birth) : null,
+        },
+        status: 200,
+      };
+    }
+    if (session.worker_id != null) {
+      const [rows] = await conn.execute(
+        `SELECT w.first_name, w.last_name, w.role AS job_role, w.hire_date, w.salary, w.phone
+         FROM worker w WHERE w.worker_id = ?`,
+        [session.worker_id],
+      );
+      if (rows.length === 0) {
+        return { data: { error: 'Unauthorized' }, status: 401 };
+      }
+      const w = rows[0];
+      return {
+        data: {
+          type: 'worker',
+          username: session.username,
+          role: session.role,
+          worker_id: session.worker_id,
+          first_name: w.first_name,
+          last_name: w.last_name,
+          job_role: w.job_role,
+          hire_date: w.hire_date ? String(w.hire_date) : null,
+          salary: w.salary != null ? Number(w.salary) : null,
+          phone: w.phone ?? null,
+        },
+        status: 200,
+      };
+    }
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function handleSignout(req) {
+  const cookies = parseCookies(req);
+  const sid = cookies[SESSION_COOKIE_NAME];
+  if (sid) {
+    sessions.delete(sid);
+  }
+  const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+  return {
+    data: { success: true },
+    status: 200,
+    headers: { 'Set-Cookie': clearCookie },
+  };
+}
+
+function getSession(req) {
+  const cookies = parseCookies(req);
+  const sid = cookies[SESSION_COOKIE_NAME];
+  if (!sid) return null;
+  return sessions.get(sid) || null;
+}
+
+function requireAdmin(req) {
+  const session = getSession(req);
+  if (!session || session.role !== 'admin') {
+    return { data: { error: 'Forbidden' }, status: 403 };
+  }
+  return null;
+}
+
+async function handleAdmin(req, url) {
+  const forbidden = requireAdmin(req);
+  if (forbidden) return forbidden;
+
+  const path = url.pathname;
+  const method = req.method;
+
+  if (path === '/api/admin/species' && method === 'GET') return await adminListSpecies();
+  if (path === '/api/admin/species' && method === 'POST') return await adminCreateSpecies(req);
+  if (path === '/api/admin/enclosures' && method === 'GET') return await adminListEnclosures();
+  if (path === '/api/admin/enclosures' && method === 'POST') return await adminCreateEnclosure(req);
+  if (path === '/api/admin/animals' && method === 'POST') return await adminCreateAnimal(req);
+  if (path === '/api/admin/events' && method === 'POST') return await adminCreateEvent(req);
+  if (path === '/api/admin/ticket-types' && method === 'POST') return await adminCreateTicketType(req);
+  if (path === '/api/admin/membership-types' && method === 'POST') return await adminCreateMembershipType(req);
+  if (path === '/api/admin/gift-shops' && method === 'POST') return await adminCreateGiftShop(req);
+  if (path === '/api/admin/food-stands' && method === 'POST') return await adminCreateFoodStand(req);
+  if (path === '/api/admin/products' && method === 'POST') return await adminCreateProduct(req);
+
+  return { data: { error: 'Not found' }, status: 404 };
+}
+
+async function adminListSpecies() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute('SELECT species_id, common_name, scientific_name FROM species ORDER BY common_name');
+    return { data: rows, status: 200 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminCreateSpecies(req) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const { common_name, scientific_name, conservation_status, diet_type } = body || {};
+  if (!common_name || !scientific_name) {
+    return { data: { error: 'Missing common_name or scientific_name' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [r] = await conn.execute(
+      'INSERT INTO species (common_name, scientific_name, conservation_status, diet_type) VALUES (?, ?, ?, ?)',
+      [
+        String(common_name).trim(),
+        String(scientific_name).trim(),
+        conservation_status != null ? String(conservation_status).trim() : null,
+        diet_type != null ? String(diet_type).trim() : null,
+      ],
+    );
+    return { data: { success: true, species_id: r.insertId }, status: 201 };
+  } catch (err) {
+    console.error('adminCreateSpecies:', err);
+    return { data: { error: 'Failed to create species' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminListEnclosures() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute('SELECT enclosure_id, name, enclosure_type, capacity, location_zone FROM enclosure ORDER BY name');
+    return { data: rows, status: 200 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminCreateEnclosure(req) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const { name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost } = body || {};
+  if (!name) {
+    return { data: { error: 'Missing name' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [r] = await conn.execute(
+      `INSERT INTO enclosure (name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        String(name).trim(),
+        enclosure_type != null ? String(enclosure_type).trim() : null,
+        capacity != null ? Number(capacity) : null,
+        current_occupancy != null ? Number(current_occupancy) : 0,
+        location_zone != null ? String(location_zone).trim() : null,
+        maintenance_cost != null ? Number(maintenance_cost) : null,
+      ],
+    );
+    return { data: { success: true, enclosure_id: r.insertId }, status: 201 };
+  } catch (err) {
+    console.error('adminCreateEnclosure:', err);
+    return { data: { error: 'Failed to create enclosure' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminCreateAnimal(req) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const { species_id, enclosure_id, name, birth_date, sex, health_status, weight } = body || {};
+  if (!species_id || !enclosure_id || !name) {
+    return { data: { error: 'Missing species_id, enclosure_id, or name' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [r] = await conn.execute(
+      `INSERT INTO animal (species_id, enclosure_id, name, birth_date, sex, health_status, weight)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        Number(species_id),
+        Number(enclosure_id),
+        String(name).trim(),
+        birth_date || null,
+        sex != null ? String(sex).trim() : null,
+        health_status != null ? String(health_status).trim() : null,
+        weight != null ? Number(weight) : null,
+      ],
+    );
+    return { data: { success: true, animal_id: r.insertId }, status: 201 };
+  } catch (err) {
+    console.error('adminCreateAnimal:', err);
+    return { data: { error: 'Failed to create animal' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminCreateEvent(req) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const { enclosure_id, name, description, event_datetime, duration_minutes, max_capacity, additional_cost } = body || {};
+  if (!enclosure_id || !name) {
+    return { data: { error: 'Missing enclosure_id or name' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [r] = await conn.execute(
+      `INSERT INTO event (enclosure_id, name, description, event_datetime, duration_minutes, max_capacity, additional_cost)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      [
+        Number(enclosure_id),
+        String(name).trim(),
+        description != null ? String(description).trim() : null,
+        event_datetime || null,
+        duration_minutes != null ? Number(duration_minutes) : null,
+        max_capacity != null ? Number(max_capacity) : null,
+        additional_cost != null ? Number(additional_cost) : null,
+      ],
+    );
+    return { data: { success: true, event_id: r.insertId }, status: 201 };
+  } catch (err) {
+    console.error('adminCreateEvent:', err);
+    return { data: { error: 'Failed to create event' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminCreateTicketType(req) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const { name, price, valid_days, description } = body || {};
+  if (!name) {
+    return { data: { error: 'Missing name' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [r] = await conn.execute(
+      'INSERT INTO ticket_type (name, price, valid_days, description) VALUES (?, ?, ?, ?)',
+      [
+        String(name).trim(),
+        price != null ? Number(price) : null,
+        valid_days != null ? Number(valid_days) : null,
+        description != null ? String(description).trim() : null,
+      ],
+    );
+    return { data: { success: true, ticket_type_id: r.insertId }, status: 201 };
+  } catch (err) {
+    console.error('adminCreateTicketType:', err);
+    return { data: { error: 'Failed to create ticket type' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminCreateMembershipType(req) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const { name, price, duration_months, benefits } = body || {};
+  if (!name) {
+    return { data: { error: 'Missing name' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [r] = await conn.execute(
+      'INSERT INTO membership_type (name, price, duration_months, benefits) VALUES (?, ?, ?, ?)',
+      [
+        String(name).trim(),
+        price != null ? Number(price) : null,
+        duration_months != null ? Number(duration_months) : null,
+        benefits != null ? String(benefits).trim() : null,
+      ],
+    );
+    return { data: { success: true, membership_type_id: r.insertId }, status: 201 };
+  } catch (err) {
+    console.error('adminCreateMembershipType:', err);
+    return { data: { error: 'Failed to create membership type' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminCreateGiftShop(req) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const { name, location, opening_time, closing_time } = body || {};
+  if (!name) {
+    return { data: { error: 'Missing name' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [r] = await conn.execute(
+      'INSERT INTO gift_shop (name, location, opening_time, closing_time) VALUES (?, ?, ?, ?)',
+      [
+        String(name).trim(),
+        location != null ? String(location).trim() : null,
+        opening_time || null,
+        closing_time || null,
+      ],
+    );
+    return { data: { success: true, gift_shop_id: r.insertId }, status: 201 };
+  } catch (err) {
+    console.error('adminCreateGiftShop:', err);
+    return { data: { error: 'Failed to create gift shop' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminCreateFoodStand(req) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const { name, location, opening_time, closing_time } = body || {};
+  if (!name) {
+    return { data: { error: 'Missing name' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [r] = await conn.execute(
+      'INSERT INTO food_stand (name, location, opening_time, closing_time) VALUES (?, ?, ?, ?)',
+      [
+        String(name).trim(),
+        location != null ? String(location).trim() : null,
+        opening_time || null,
+        closing_time || null,
+      ],
+    );
+    return { data: { success: true, food_stand_id: r.insertId }, status: 201 };
+  } catch (err) {
+    console.error('adminCreateFoodStand:', err);
+    return { data: { error: 'Failed to create food stand' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminCreateProduct(req) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const { name, price, category, description } = body || {};
+  if (!name) {
+    return { data: { error: 'Missing name' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [r] = await conn.execute(
+      'INSERT INTO product (name, price, category, description) VALUES (?, ?, ?, ?)',
+      [
+        String(name).trim(),
+        price != null ? Number(price) : null,
+        category != null ? String(category).trim() : null,
+        description != null ? String(description).trim() : null,
+      ],
+    );
+    return { data: { success: true, product_id: r.insertId }, status: 201 };
+  } catch (err) {
+    console.error('adminCreateProduct:', err);
+    return { data: { error: 'Failed to create product' }, status: 500 };
   } finally {
     conn.release();
   }
