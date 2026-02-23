@@ -93,6 +93,17 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status, response.headers || {});
     return;
   }
+  if (url.pathname === '/api/animals' && req.method === 'GET') {
+    const response = await listAnimals();
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  const animalsIdMatch = url.pathname.match(/^\/api\/animals\/(\d+)$/);
+  if (animalsIdMatch && req.method === 'GET') {
+    const response = await getAnimal(Number(animalsIdMatch[1]));
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
   if (url.pathname.startsWith('/api/admin/')) {
     const response = await handleAdmin(req, url);
     jsonResponse(res, response.data, response.status, response.headers || {});
@@ -426,6 +437,53 @@ function requireAdmin(req) {
   return null;
 }
 
+async function listAnimals() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
+              s.common_name AS species_name, s.scientific_name,
+              e.name AS enclosure_name, e.location_zone
+       FROM animal a
+       JOIN species s ON a.species_id = s.species_id
+       JOIN enclosure e ON a.enclosure_id = e.enclosure_id
+       ORDER BY s.common_name, a.name`
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listAnimals:', err);
+    return { data: { error: 'Failed to list animals' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function getAnimal(animalId) {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
+              a.species_id, a.enclosure_id,
+              s.common_name AS species_name, s.scientific_name, s.conservation_status, s.diet_type,
+              e.name AS enclosure_name, e.enclosure_type, e.location_zone, e.capacity
+       FROM animal a
+       JOIN species s ON a.species_id = s.species_id
+       JOIN enclosure e ON a.enclosure_id = e.enclosure_id
+       WHERE a.animal_id = ?`,
+      [animalId]
+    );
+    if (rows.length === 0) {
+      return { data: { error: 'Animal not found' }, status: 404 };
+    }
+    return { data: rows[0], status: 200 };
+  } catch (err) {
+    console.error('getAnimal:', err);
+    return { data: { error: 'Failed to load animal' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
 async function handleAdmin(req, url) {
   const forbidden = requireAdmin(req);
   if (forbidden) return forbidden;
@@ -443,7 +501,7 @@ async function handleAdmin(req, url) {
   if (path === '/api/admin/membership-types' && method === 'POST') return await adminCreateMembershipType(req);
   if (path === '/api/admin/gift-shops' && method === 'POST') return await adminCreateGiftShop(req);
   if (path === '/api/admin/food-stands' && method === 'POST') return await adminCreateFoodStand(req);
-  if (path === '/api/admin/products' && method === 'POST') return await adminCreateProduct(req);
+  if (path === '/api/admin/workers' && method === 'POST') return await adminCreateWorker(req);
 
   return { data: { error: 'Not found' }, status: 404 };
 }
@@ -727,32 +785,46 @@ async function adminCreateFoodStand(req) {
   }
 }
 
-async function adminCreateProduct(req) {
+async function adminCreateWorker(req) {
   let body;
   try {
     body = await readBody(req);
   } catch {
     return { data: { error: 'Invalid JSON' }, status: 400 };
   }
-  const { name, price, category, description } = body || {};
-  if (!name) {
-    return { data: { error: 'Missing name' }, status: 400 };
+  const { first_name, last_name, role, hire_date, salary, phone, username, password } = body || {};
+  if (!first_name || !last_name || !username || !password) {
+    return { data: { error: 'Missing first_name, last_name, username, or password' }, status: 400 };
   }
+  const jobRole = role === 'admin' ? 'admin' : 'worker';
   const conn = await pool.getConnection();
   try {
     const [r] = await conn.execute(
-      'INSERT INTO product (name, price, category, description) VALUES (?, ?, ?, ?)',
+      `INSERT INTO worker (supervisor_id, first_name, last_name, role, hire_date, salary, phone)
+       VALUES (NULL, ?, ?, ?, ?, ?, ?)`,
       [
-        String(name).trim(),
-        price != null ? Number(price) : null,
-        category != null ? String(category).trim() : null,
-        description != null ? String(description).trim() : null,
+        String(first_name).trim(),
+        String(last_name).trim(),
+        jobRole,
+        hire_date && String(hire_date).trim() || null,
+        salary != null ? Number(salary) : null,
+        phone != null ? String(phone).trim() : null,
       ],
     );
-    return { data: { success: true, product_id: r.insertId }, status: 201 };
+    const workerId = r.insertId;
+    const passwordHash = await hashPassword(String(password));
+    await conn.execute(
+      `INSERT INTO user_account (worker_id, customer_id, username, password_hash, role, is_active)
+       VALUES (?, NULL, ?, ?, ?, 1)`,
+      [workerId, String(username).trim(), passwordHash, jobRole],
+    );
+    return { data: { success: true, worker_id: workerId }, status: 201 };
   } catch (err) {
-    console.error('adminCreateProduct:', err);
-    return { data: { error: 'Failed to create product' }, status: 500 };
+    if (err.code === 'ER_DUP_ENTRY') {
+      return { data: { error: 'Username already exists' }, status: 400 };
+    }
+    console.error('adminCreateWorker:', err);
+    return { data: { error: 'Failed to create worker' }, status: 500 };
   } finally {
     conn.release();
   }

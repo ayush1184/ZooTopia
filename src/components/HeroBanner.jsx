@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { Link } from 'react-router-dom'
 import { ChevronLeft, ChevronRight } from 'lucide-react'
 
 const slides = [
@@ -16,7 +17,7 @@ const slides = [
     subtitle: 'Up close & personal',
     title: 'Meet the Animals',
     cta: 'View Exhibits',
-    ctaHref: '#animals',
+    ctaHref: '/animals',
   },
   {
     id: 3,
@@ -76,12 +77,21 @@ export default function HeroBanner() {
             <h1 className="font-heading text-4xl md:text-6xl lg:text-7xl font-bold text-primary-foreground tracking-tight mb-6">
               {slide.title}
             </h1>
-            <a
-              href={slide.ctaHref}
-              className="font-heading text-sm font-semibold tracking-widest bg-secondary text-secondary-foreground px-8 py-3 rounded-sm hover:opacity-90 transition-opacity"
-            >
-              {slide.cta}
-            </a>
+            {slide.ctaHref.startsWith('/') ? (
+              <Link
+                to={slide.ctaHref}
+                className="font-heading text-sm font-semibold tracking-widest bg-secondary text-secondary-foreground px-8 py-3 rounded-sm hover:opacity-90 transition-opacity inline-block"
+              >
+                {slide.cta}
+              </Link>
+            ) : (
+              <a
+                href={slide.ctaHref}
+                className="font-heading text-sm font-semibold tracking-widest bg-secondary text-secondary-foreground px-8 py-3 rounded-sm hover:opacity-90 transition-opacity"
+              >
+                {slide.cta}
+              </a>
+            )}
           </div>
         </div>
       ))}

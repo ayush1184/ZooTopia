@@ -9,6 +9,8 @@ import GettingHere from './components/GettingHere'
 import PromoGrid from './components/PromoGrid'
 import Footer from './components/Footer'
 import SettingsPage from './pages/SettingsPage'
+import AnimalsPage from './pages/AnimalsPage'
+import AnimalDetailPage from './pages/AnimalDetailPage'
 
 function App() {
   return (
@@ -31,6 +33,8 @@ function App() {
             }
           />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/animals" element={<AnimalsPage />} />
+          <Route path="/animals/:id" element={<AnimalDetailPage />} />
         </Routes>
       </main>
       <Footer />

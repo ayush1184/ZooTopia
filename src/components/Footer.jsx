@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+
 const columns = [
   {
     heading: 'Visit',
@@ -11,7 +13,7 @@ const columns = [
   {
     heading: 'Discover',
     links: [
-      { label: 'Animals', href: '#animals' },
+      { label: 'Animals', href: '/animals' },
       { label: 'Experiences', href: '#experiences' },
       { label: 'Events', href: '#events' },
       { label: 'Conservation', href: '#conservation' },
@@ -50,12 +52,21 @@ export default function Footer() {
               <ul className="space-y-2">
                 {col.links.map((link) => (
                   <li key={link.href}>
-                    <a
-                      href={link.href}
-                      className="text-sm opacity-80 hover:opacity-100 hover:text-secondary transition-all"
-                    >
-                      {link.label}
-                    </a>
+                    {link.href.startsWith('/') ? (
+                      <Link
+                        to={link.href}
+                        className="text-sm opacity-80 hover:opacity-100 hover:text-secondary transition-all"
+                      >
+                        {link.label}
+                      </Link>
+                    ) : (
+                      <a
+                        href={link.href}
+                        className="text-sm opacity-80 hover:opacity-100 hover:text-secondary transition-all"
+                      >
+                        {link.label}
+                      </a>
+                    )}
                   </li>
                 ))}
               </ul>

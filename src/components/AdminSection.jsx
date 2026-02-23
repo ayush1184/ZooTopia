@@ -132,6 +132,7 @@ function Select({ label, name, required, options, valueKey = 'id', labelKey = 'n
 }
 
 const ADMIN_ACTIONS = [
+  { id: 'worker', label: 'Add Worker' },
   { id: 'species', label: 'Add Species' },
   { id: 'enclosure', label: 'Add Enclosure' },
   { id: 'animal', label: 'Add Animal' },
@@ -140,10 +141,9 @@ const ADMIN_ACTIONS = [
   { id: 'membership-type', label: 'Add Membership Type' },
   { id: 'gift-shop', label: 'Add Gift Shop' },
   { id: 'food-stand', label: 'Add Food Stand' },
-  { id: 'product', label: 'Add Product' },
 ]
 
-export default function AdminSection() {
+export default function AdminSection({ showTitle = true }) {
   const [species, setSpecies] = useState([])
   const [enclosures, setEnclosures] = useState([])
   const [openModal, setOpenModal] = useState(null)
@@ -207,7 +207,9 @@ export default function AdminSection() {
   return (
     <section className="w-full">
       <div className="flex flex-col gap-2 w-full" ref={dropdownRef}>
-        <h2 className="font-heading text-xl font-bold text-foreground">Admin – Add to database</h2>
+        {showTitle && (
+          <h2 className="font-heading text-xl font-bold text-foreground">Admin – Add to database</h2>
+        )}
         {msg && <p className={msg.type === 'error' ? 'text-red-600 text-sm' : 'text-green-600 text-sm'}>{msg.text}</p>}
         <div className="relative">
           <button
@@ -419,23 +421,37 @@ export default function AdminSection() {
       </AddModal>
 
       <AddModal
-        isOpen={openModal === 'product'}
+        isOpen={openModal === 'worker'}
         onClose={() => setOpenModal(null)}
-        title="Add Product"
+        title="Add Worker"
         onSubmit={async (e) => {
           const form = e.target
-          return postForm('/api/admin/products', {
-            name: form.name?.value?.trim(),
-            price: form.price?.value ? Number(form.price.value) : null,
-            category: form.category?.value?.trim() || null,
-            description: form.description?.value?.trim() || null,
+          return postForm('/api/admin/workers', {
+            first_name: form.first_name?.value?.trim(),
+            last_name: form.last_name?.value?.trim(),
+            role: form.role?.value?.trim() || 'worker',
+            hire_date: form.hire_date?.value || null,
+            salary: form.salary?.value ? Number(form.salary.value) : null,
+            phone: form.phone?.value?.trim() || null,
+            username: form.username?.value?.trim(),
+            password: form.password?.value,
           })
         }}
       >
-        <Input label="Name" name="name" required />
-        <Input label="Price" name="price" type="number" step="0.01" />
-        <Input label="Category" name="category" />
-        <Input label="Description" name="description" />
+        <Input label="First name" name="first_name" required />
+        <Input label="Last name" name="last_name" required />
+        <div className="flex flex-col gap-1">
+          <label htmlFor="worker_role" className="text-sm font-medium text-foreground">Role</label>
+          <select id="worker_role" name="role" className="border border-border rounded px-3 py-2 text-foreground bg-background">
+            <option value="worker">Worker</option>
+            <option value="admin">Admin</option>
+          </select>
+        </div>
+        <Input label="Hire date" name="hire_date" type="date" />
+        <Input label="Salary" name="salary" type="number" step="0.01" />
+        <Input label="Phone" name="phone" />
+        <Input label="Username (login)" name="username" required />
+        <Input label="Password" name="password" type="password" required />
       </AddModal>
     </section>
   )

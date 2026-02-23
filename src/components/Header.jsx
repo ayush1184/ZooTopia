@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, Link } from 'react-router-dom'
 import { Menu, X, LogOut, Settings } from 'lucide-react'
 
 const USER_STORAGE_KEY = 'zootopia_user'
@@ -15,7 +15,7 @@ function getInitials(username) {
 
 const navLinks = [
   { label: 'Visit', href: '#visit' },
-  { label: 'Animals', href: '#animals' },
+  { label: 'Animals', href: '/animals' },
   { label: 'Experiences', href: '#experiences' },
   { label: 'Events', href: '#events' },
   { label: 'Support', href: '#support' },
@@ -549,15 +549,25 @@ export default function Header() {
       {/* Desktop nav bar */}
       <nav className="hidden lg:block bg-zoo-dark h-12" aria-label="Main navigation">
         <div className="max-w-7xl mx-auto px-4 h-full flex items-center gap-8">
-          {navLinks.map(({ label, href }) => (
-            <a
-              key={href}
-              href={href}
-              className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium"
-            >
-              {label}
-            </a>
-          ))}
+          {navLinks.map(({ label, href }) =>
+            href.startsWith('/') ? (
+              <Link
+                key={href}
+                to={href}
+                className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium"
+              >
+                {label}
+              </Link>
+            ) : (
+              <a
+                key={href}
+                href={href}
+                className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium"
+              >
+                {label}
+              </a>
+            )
+          )}
         </div>
       </nav>
 
@@ -565,16 +575,27 @@ export default function Header() {
       {mobileOpen && (
         <div className="lg:hidden bg-card border-t border-border shadow-lg">
           <nav className="max-w-7xl mx-auto px-4 py-4 flex flex-col gap-4" aria-label="Mobile navigation">
-            {navLinks.map(({ label, href }) => (
-              <a
-                key={href}
-                href={href}
-                className="font-heading text-foreground hover:text-primary py-2"
-                onClick={() => setMobileOpen(false)}
-              >
-                {label}
-              </a>
-            ))}
+            {navLinks.map(({ label, href }) =>
+              href.startsWith('/') ? (
+                <Link
+                  key={href}
+                  to={href}
+                  className="font-heading text-foreground hover:text-primary py-2"
+                  onClick={() => setMobileOpen(false)}
+                >
+                  {label}
+                </Link>
+              ) : (
+                <a
+                  key={href}
+                  href={href}
+                  className="font-heading text-foreground hover:text-primary py-2"
+                  onClick={() => setMobileOpen(false)}
+                >
+                  {label}
+                </a>
+              )
+            )}
             <div className="flex flex-col gap-2 pt-4 border-t border-border">
               {user ? (
                 <>
