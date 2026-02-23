@@ -52,3 +52,29 @@
 *:focus-visible {
   @apply outline-none ring-2 ring-ring ring-offset-2 ring-offset-background;
 }
+
+/* Button and link hover: underline grows from center to both sides */
+button:not(.absolute):not(.fixed),
+a:not(.absolute):not(.fixed):not(.header-logo) {
+  position: relative;
+}
+button:not(.absolute):not(.fixed)::after,
+a:not(.absolute):not(.fixed):not(.header-logo)::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  height: 2px;
+  width: 0;
+  background: currentColor;
+  transform: translateX(-50%);
+  transition: width 0.35s ease;
+  pointer-events: none;
+}
+button:not(.absolute):not(.fixed):hover::after,
+a:not(.absolute):not(.fixed):not(.header-logo):hover::after {
+  width: 100%;
+}
+button:disabled::after {
+  display: none;
+}

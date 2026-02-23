@@ -464,7 +464,7 @@ export default function Header() {
     <header className="sticky top-0 z-50 bg-card shadow-md">
       {/* Top bar */}
       <div className="h-16 lg:h-20 max-w-7xl mx-auto px-4 flex items-center justify-between">
-        <a href="/" className="flex items-center gap-3">
+        <a href="/" className="header-logo flex items-center gap-3">
           <div
             className="w-10 h-10 lg:w-12 lg:h-12 rounded-full bg-primary flex items-center justify-center shrink-0"
             aria-hidden

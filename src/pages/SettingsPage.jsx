@@ -73,46 +73,57 @@ export default function SettingsPage() {
   const isCustomer = profile.type === 'customer'
 
   return (
-    <div className="max-w-2xl mx-auto px-4 py-8">
-      <h1 className="font-heading text-2xl font-bold text-foreground mb-2">Account settings</h1>
-      <p className="text-muted-foreground mb-6 capitalize">Account type: {profile.type}</p>
-
-      <section className="bg-card border border-border rounded-lg p-6">
-        <h2 className="font-heading text-lg font-semibold text-foreground mb-4">Profile</h2>
-        <dl className="flex flex-col gap-4">
-          <Field label="Username" value={profile.username} />
-          <Field label="Role" value={profile.role} />
-          <Field label="First name" value={profile.first_name} />
-          <Field label="Last name" value={profile.last_name} />
-
-          {isCustomer ? (
-            <>
-              <Field label="Email" value={profile.email} />
-              <Field label="Phone" value={profile.phone} />
-              <Field label="Registration date" value={profile.registration_date} />
-              <Field label="Date of birth" value={profile.date_of_birth} />
-            </>
-          ) : (
-            <>
-              <Field label="Job role" value={profile.job_role} />
-              <Field label="Hire date" value={profile.hire_date} />
-              <Field label="Salary" value={profile.salary != null ? String(profile.salary) : null} />
-              <Field label="Phone" value={profile.phone} />
-            </>
+    <>
+      <div className="w-full px-4 sm:px-6 lg:px-8 py-8">
+        <div className="flex flex-row gap-8 items-start flex-wrap">
+          {profile.role === 'admin' && (
+            <div className="shrink-0">
+              <AdminSection />
+            </div>
           )}
-        </dl>
-      </section>
-
-      {profile.role === 'admin' && <AdminSection />}
-
-      <div className="mt-6">
-        <Link
-          to="/"
-          className="text-sm font-medium text-primary hover:underline"
-        >
-          Back to home
-        </Link>
+          <div className="min-w-0">
+            <h1 className="font-heading text-2xl font-bold text-foreground mb-2">Account settings</h1>
+            <p className="text-muted-foreground capitalize">Account type: {profile.type}</p>
+          </div>
+        </div>
       </div>
-    </div>
+
+      <div className="max-w-2xl mx-auto px-4 pb-8">
+        <section className="bg-card border border-border rounded-lg p-6">
+          <h2 className="font-heading text-lg font-semibold text-foreground mb-4">Profile</h2>
+          <dl className="flex flex-col gap-4">
+            <Field label="Username" value={profile.username} />
+            <Field label="Role" value={profile.role} />
+            <Field label="First name" value={profile.first_name} />
+            <Field label="Last name" value={profile.last_name} />
+
+            {isCustomer ? (
+              <>
+                <Field label="Email" value={profile.email} />
+                <Field label="Phone" value={profile.phone} />
+                <Field label="Registration date" value={profile.registration_date} />
+                <Field label="Date of birth" value={profile.date_of_birth} />
+              </>
+            ) : (
+              <>
+                <Field label="Job role" value={profile.job_role} />
+                <Field label="Hire date" value={profile.hire_date} />
+                <Field label="Salary" value={profile.salary != null ? String(profile.salary) : null} />
+                <Field label="Phone" value={profile.phone} />
+              </>
+            )}
+          </dl>
+        </section>
+
+        <div className="mt-6">
+          <Link
+            to="/"
+            className="text-sm font-medium text-primary hover:underline"
+          >
+            Back to home
+          </Link>
+        </div>
+      </div>
+    </>
   )
 }
