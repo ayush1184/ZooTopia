@@ -11,6 +11,7 @@ import Footer from './components/Footer'
 import SettingsPage from './pages/SettingsPage'
 import AnimalsPage from './pages/AnimalsPage'
 import AnimalDetailPage from './pages/AnimalDetailPage'
+import EnclosuresPage from './pages/EnclosuresPage'
 
 function App() {
   return (
@@ -35,6 +36,7 @@ function App() {
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/animals" element={<AnimalsPage />} />
           <Route path="/animals/:id" element={<AnimalDetailPage />} />
+          <Route path="/enclosures" element={<EnclosuresPage />} />
         </Routes>
       </main>
       <Footer />
