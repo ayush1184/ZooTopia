@@ -14,7 +14,7 @@ function parseCookies(req) {
   const raw = req.headers.cookie;
   if (!raw) return {};
   return Object.fromEntries(
-    raw.split(';').map((s) => {
+    raw.split(';').map(s => {
       const i = s.indexOf('=');
       return [s.slice(0, i).trim(), s.slice(i + 1).trim()];
     }),
@@ -104,6 +104,11 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
+  if (url.pathname === '/api/enclosures' && req.method === 'GET') {
+    const response = await listEnclosures();
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
   if (url.pathname.startsWith('/api/admin/')) {
     const response = await handleAdmin(req, url);
     jsonResponse(res, response.data, response.status, response.headers || {});
@@ -160,7 +165,7 @@ async function handleSignup(req) {
     await conn.beginTransaction();
 
     const [existingEmail] = await conn.execute(
-      'SELECT customer_id FROM customer WHERE email = ?',
+      'SELECT customer_id FROM Customer WHERE email = ?',
       [email.trim()],
     );
     if (existingEmail.length > 0) {
@@ -172,7 +177,7 @@ async function handleSignup(req) {
     }
 
     const [existingUsername] = await conn.execute(
-      'SELECT user_account_id FROM user_account WHERE username = ?',
+      'SELECT user_account_id FROM UserAccount WHERE username = ?',
       [username.trim()],
     );
     if (existingUsername.length > 0) {
@@ -184,7 +189,7 @@ async function handleSignup(req) {
     }
 
     const [customerResult] = await conn.execute(
-      `INSERT INTO customer (first_name, last_name, email, phone, registration_date, date_of_birth)
+      `INSERT INTO Customer (first_name, last_name, email, phone, registration_date, date_of_birth)
        VALUES (?, ?, ?, ?, CURDATE(), ?)`,
       [
         first_name.trim(),
@@ -199,9 +204,14 @@ async function handleSignup(req) {
     const passwordHash = await hashPassword(password);
 
     await conn.execute(
-      `INSERT INTO user_account (worker_id, customer_id, username, password_hash, role, is_active)
-       VALUES (NULL, ?, ?, ?, 'customer', 1)`,
-      [customerId, username.trim(), passwordHash],
+      `INSERT INTO UserAccount (worker_id, customer_id, email, username, password, role, is_active)
+       VALUES (NULL, ?, ?, ?, ?, 'customer', 1)`,
+      [
+        customerId,
+        email.trim().toLowerCase(),
+        username.trim(),
+        passwordHash,
+      ],
     );
 
     await conn.commit();
@@ -252,8 +262,8 @@ async function handleSignin(req) {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
-      `SELECT user_account_id, password_hash, customer_id, worker_id, role, is_active
-       FROM user_account WHERE username = ?`,
+      `SELECT user_account_id, password AS password_hash, customer_id, worker_id, role, is_active
+       FROM UserAccount WHERE username = ?`,
       [username.trim()],
     );
     if (rows.length === 0) {
@@ -353,7 +363,7 @@ async function handleMe(req) {
     if (session.customer_id != null) {
       const [rows] = await conn.execute(
         `SELECT c.first_name, c.last_name, c.email, c.phone, c.registration_date, c.date_of_birth
-         FROM customer c WHERE c.customer_id = ?`,
+         FROM Customer c WHERE c.customer_id = ?`,
         [session.customer_id],
       );
       if (rows.length === 0) {
@@ -370,7 +380,9 @@ async function handleMe(req) {
           last_name: c.last_name,
           email: c.email,
           phone: c.phone ?? null,
-          registration_date: c.registration_date ? String(c.registration_date) : null,
+          registration_date: c.registration_date
+            ? String(c.registration_date)
+            : null,
           date_of_birth: c.date_of_birth ? String(c.date_of_birth) : null,
         },
         status: 200,
@@ -378,8 +390,8 @@ async function handleMe(req) {
     }
     if (session.worker_id != null) {
       const [rows] = await conn.execute(
-        `SELECT w.first_name, w.last_name, w.role AS job_role, w.hire_date, w.salary, w.phone
-         FROM worker w WHERE w.worker_id = ?`,
+        `SELECT w.first_name, w.last_name, w.role AS job_role, w.hire_date, w.salary
+         FROM Worker w WHERE w.worker_id = ?`,
         [session.worker_id],
       );
       if (rows.length === 0) {
@@ -397,7 +409,6 @@ async function handleMe(req) {
           job_role: w.job_role,
           hire_date: w.hire_date ? String(w.hire_date) : null,
           salary: w.salary != null ? Number(w.salary) : null,
-          phone: w.phone ?? null,
         },
         status: 200,
       };
@@ -442,12 +453,11 @@ async function listAnimals() {
   try {
     const [rows] = await conn.execute(
       `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
-              s.common_name AS species_name, s.scientific_name,
+              a.common_name AS species_name, a.scientific_name,
               e.name AS enclosure_name, e.location_zone
-       FROM animal a
-       JOIN species s ON a.species_id = s.species_id
-       JOIN enclosure e ON a.enclosure_id = e.enclosure_id
-       ORDER BY s.common_name, a.name`
+       FROM Animal a
+       JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
+       ORDER BY a.common_name, a.name`,
     );
     return { data: rows, status: 200 };
   } catch (err) {
@@ -463,14 +473,14 @@ async function getAnimal(animalId) {
   try {
     const [rows] = await conn.execute(
       `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
-              a.species_id, a.enclosure_id,
-              s.common_name AS species_name, s.scientific_name, s.conservation_status, s.diet_type,
+              a.enclosure_id,
+              a.common_name AS species_name, a.scientific_name,
+              NULL AS conservation_status, NULL AS diet_type,
               e.name AS enclosure_name, e.enclosure_type, e.location_zone, e.capacity
-       FROM animal a
-       JOIN species s ON a.species_id = s.species_id
-       JOIN enclosure e ON a.enclosure_id = e.enclosure_id
+       FROM Animal a
+       JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
        WHERE a.animal_id = ?`,
-      [animalId]
+      [animalId],
     );
     if (rows.length === 0) {
       return { data: { error: 'Animal not found' }, status: 404 };
@@ -484,6 +494,23 @@ async function getAnimal(animalId) {
   }
 }
 
+async function listEnclosures() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone
+       FROM Enclosure
+       ORDER BY name`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listEnclosures:', err);
+    return { data: { error: 'Failed to list enclosures' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
 async function handleAdmin(req, url) {
   const forbidden = requireAdmin(req);
   if (forbidden) return forbidden;
@@ -491,17 +518,20 @@ async function handleAdmin(req, url) {
   const path = url.pathname;
   const method = req.method;
 
-  if (path === '/api/admin/species' && method === 'GET') return await adminListSpecies();
-  if (path === '/api/admin/species' && method === 'POST') return await adminCreateSpecies(req);
-  if (path === '/api/admin/enclosures' && method === 'GET') return await adminListEnclosures();
-  if (path === '/api/admin/enclosures' && method === 'POST') return await adminCreateEnclosure(req);
-  if (path === '/api/admin/animals' && method === 'POST') return await adminCreateAnimal(req);
-  if (path === '/api/admin/events' && method === 'POST') return await adminCreateEvent(req);
-  if (path === '/api/admin/ticket-types' && method === 'POST') return await adminCreateTicketType(req);
-  if (path === '/api/admin/membership-types' && method === 'POST') return await adminCreateMembershipType(req);
-  if (path === '/api/admin/gift-shops' && method === 'POST') return await adminCreateGiftShop(req);
-  if (path === '/api/admin/food-stands' && method === 'POST') return await adminCreateFoodStand(req);
-  if (path === '/api/admin/workers' && method === 'POST') return await adminCreateWorker(req);
+  if (path === '/api/admin/enclosures' && method === 'GET')
+    return await adminListEnclosures();
+  if (path === '/api/admin/enclosures' && method === 'POST')
+    return await adminCreateEnclosure(req);
+  if (path === '/api/admin/animals' && method === 'POST')
+    return await adminCreateAnimal(req);
+  if (path === '/api/admin/events' && method === 'POST')
+    return await adminCreateEvent(req);
+  if (path === '/api/admin/gift-shops' && method === 'POST')
+    return await adminCreateGiftShop(req);
+  if (path === '/api/admin/food-stands' && method === 'POST')
+    return await adminCreateFoodStand(req);
+  if (path === '/api/admin/workers' && method === 'POST')
+    return await adminCreateWorker(req);
 
   return { data: { error: 'Not found' }, status: 404 };
 }
@@ -509,7 +539,9 @@ async function handleAdmin(req, url) {
 async function adminListSpecies() {
   const conn = await pool.getConnection();
   try {
-    const [rows] = await conn.execute('SELECT species_id, common_name, scientific_name FROM species ORDER BY common_name');
+    const [rows] = await conn.execute(
+      'SELECT species_id, common_name, scientific_name FROM species ORDER BY common_name',
+    );
     return { data: rows, status: 200 };
   } finally {
     conn.release();
@@ -523,9 +555,13 @@ async function adminCreateSpecies(req) {
   } catch {
     return { data: { error: 'Invalid JSON' }, status: 400 };
   }
-  const { common_name, scientific_name, conservation_status, diet_type } = body || {};
+  const { common_name, scientific_name, conservation_status, diet_type } =
+    body || {};
   if (!common_name || !scientific_name) {
-    return { data: { error: 'Missing common_name or scientific_name' }, status: 400 };
+    return {
+      data: { error: 'Missing common_name or scientific_name' },
+      status: 400,
+    };
   }
   const conn = await pool.getConnection();
   try {
@@ -550,7 +586,9 @@ async function adminCreateSpecies(req) {
 async function adminListEnclosures() {
   const conn = await pool.getConnection();
   try {
-    const [rows] = await conn.execute('SELECT enclosure_id, name, enclosure_type, capacity, location_zone FROM enclosure ORDER BY name');
+    const [rows] = await conn.execute(
+      'SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost FROM Enclosure ORDER BY name',
+    );
     return { data: rows, status: 200 };
   } finally {
     conn.release();
@@ -564,22 +602,41 @@ async function adminCreateEnclosure(req) {
   } catch {
     return { data: { error: 'Invalid JSON' }, status: 400 };
   }
-  const { name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost } = body || {};
-  if (!name) {
-    return { data: { error: 'Missing name' }, status: 400 };
+  const {
+    name,
+    enclosure_type,
+    capacity,
+    current_occupancy,
+    location_zone,
+    maintenance_cost,
+  } = body || {};
+  if (
+    !name ||
+    !enclosure_type ||
+    capacity == null ||
+    !location_zone ||
+    maintenance_cost == null
+  ) {
+    return {
+      data: {
+        error:
+          'Missing required fields: name, enclosure_type, capacity, location_zone, maintenance_cost',
+      },
+      status: 400,
+    };
   }
   const conn = await pool.getConnection();
   try {
     const [r] = await conn.execute(
-      `INSERT INTO enclosure (name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost)
+      `INSERT INTO Enclosure (name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost)
        VALUES (?, ?, ?, ?, ?, ?)`,
       [
         String(name).trim(),
-        enclosure_type != null ? String(enclosure_type).trim() : null,
-        capacity != null ? Number(capacity) : null,
+        String(enclosure_type).trim(),
+        Number(capacity),
         current_occupancy != null ? Number(current_occupancy) : 0,
-        location_zone != null ? String(location_zone).trim() : null,
-        maintenance_cost != null ? Number(maintenance_cost) : null,
+        String(location_zone).trim(),
+        Number(maintenance_cost),
       ],
     );
     return { data: { success: true, enclosure_id: r.insertId }, status: 201 };
@@ -598,18 +655,31 @@ async function adminCreateAnimal(req) {
   } catch {
     return { data: { error: 'Invalid JSON' }, status: 400 };
   }
-  const { species_id, enclosure_id, name, birth_date, sex, health_status, weight } = body || {};
-  if (!species_id || !enclosure_id || !name) {
-    return { data: { error: 'Missing species_id, enclosure_id, or name' }, status: 400 };
+  const {
+    enclosure_id,
+    name,
+    common_name,
+    scientific_name,
+    birth_date,
+    sex,
+    health_status,
+    weight,
+  } = body || {};
+  if (!enclosure_id || !name) {
+    return {
+      data: { error: 'Missing enclosure_id or name' },
+      status: 400,
+    };
   }
   const conn = await pool.getConnection();
   try {
     const [r] = await conn.execute(
-      `INSERT INTO animal (species_id, enclosure_id, name, birth_date, sex, health_status, weight)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO Animal (enclosure_id, common_name, scientific_name, name, birth_date, sex, health_status, weight)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        Number(species_id),
         Number(enclosure_id),
+        common_name != null ? String(common_name).trim() : null,
+        scientific_name != null ? String(scientific_name).trim() : null,
         String(name).trim(),
         birth_date || null,
         sex != null ? String(sex).trim() : null,
@@ -633,23 +703,33 @@ async function adminCreateEvent(req) {
   } catch {
     return { data: { error: 'Invalid JSON' }, status: 400 };
   }
-  const { enclosure_id, name, description, event_datetime, duration_minutes, max_capacity, additional_cost } = body || {};
-  if (!enclosure_id || !name) {
-    return { data: { error: 'Missing enclosure_id or name' }, status: 400 };
+  const {
+    enclosure_id,
+    name,
+    description,
+    event_datetime,
+    duration_minutes,
+  } = body || {};
+  if (!enclosure_id || !name || !event_datetime || duration_minutes == null) {
+    return {
+      data: {
+        error:
+          'Missing required fields: enclosure_id, name, event_datetime, duration_minutes',
+      },
+      status: 400,
+    };
   }
   const conn = await pool.getConnection();
   try {
     const [r] = await conn.execute(
-      `INSERT INTO event (enclosure_id, name, description, event_datetime, duration_minutes, max_capacity, additional_cost)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO Event (enclosure_id, name, description, event_datetime, duration_minutes)
+       VALUES (?, ?, ?, ?, ?)`,
       [
         Number(enclosure_id),
         String(name).trim(),
         description != null ? String(description).trim() : null,
         event_datetime || null,
-        duration_minutes != null ? Number(duration_minutes) : null,
-        max_capacity != null ? Number(max_capacity) : null,
-        additional_cost != null ? Number(additional_cost) : null,
+        Number(duration_minutes),
       ],
     );
     return { data: { success: true, event_id: r.insertId }, status: 201 };
@@ -714,7 +794,10 @@ async function adminCreateMembershipType(req) {
         benefits != null ? String(benefits).trim() : null,
       ],
     );
-    return { data: { success: true, membership_type_id: r.insertId }, status: 201 };
+    return {
+      data: { success: true, membership_type_id: r.insertId },
+      status: 201,
+    };
   } catch (err) {
     console.error('adminCreateMembershipType:', err);
     return { data: { error: 'Failed to create membership type' }, status: 500 };
@@ -731,18 +814,24 @@ async function adminCreateGiftShop(req) {
     return { data: { error: 'Invalid JSON' }, status: 400 };
   }
   const { name, location, opening_time, closing_time } = body || {};
-  if (!name) {
-    return { data: { error: 'Missing name' }, status: 400 };
+  if (!name || !location || !opening_time || !closing_time) {
+    return {
+      data: {
+        error:
+          'Missing required fields: name, location, opening_time, closing_time',
+      },
+      status: 400,
+    };
   }
   const conn = await pool.getConnection();
   try {
     const [r] = await conn.execute(
-      'INSERT INTO gift_shop (name, location, opening_time, closing_time) VALUES (?, ?, ?, ?)',
+      'INSERT INTO GiftShop (name, location, opening_time, closing_time) VALUES (?, ?, ?, ?)',
       [
         String(name).trim(),
-        location != null ? String(location).trim() : null,
-        opening_time || null,
-        closing_time || null,
+        String(location).trim(),
+        opening_time,
+        closing_time,
       ],
     );
     return { data: { success: true, gift_shop_id: r.insertId }, status: 201 };
@@ -762,18 +851,24 @@ async function adminCreateFoodStand(req) {
     return { data: { error: 'Invalid JSON' }, status: 400 };
   }
   const { name, location, opening_time, closing_time } = body || {};
-  if (!name) {
-    return { data: { error: 'Missing name' }, status: 400 };
+  if (!name || !location || !opening_time || !closing_time) {
+    return {
+      data: {
+        error:
+          'Missing required fields: name, location, opening_time, closing_time',
+      },
+      status: 400,
+    };
   }
   const conn = await pool.getConnection();
   try {
     const [r] = await conn.execute(
-      'INSERT INTO food_stand (name, location, opening_time, closing_time) VALUES (?, ?, ?, ?)',
+      'INSERT INTO FoodStand (name, location, opening_time, closing_time) VALUES (?, ?, ?, ?)',
       [
         String(name).trim(),
-        location != null ? String(location).trim() : null,
-        opening_time || null,
-        closing_time || null,
+        String(location).trim(),
+        opening_time,
+        closing_time,
       ],
     );
     return { data: { success: true, food_stand_id: r.insertId }, status: 201 };
@@ -792,31 +887,59 @@ async function adminCreateWorker(req) {
   } catch {
     return { data: { error: 'Invalid JSON' }, status: 400 };
   }
-  const { first_name, last_name, role, hire_date, salary, phone, username, password } = body || {};
-  if (!first_name || !last_name || !username || !password) {
-    return { data: { error: 'Missing first_name, last_name, username, or password' }, status: 400 };
+  const {
+    first_name,
+    last_name,
+    email,
+    role,
+    hire_date,
+    salary,
+    username,
+    password,
+  } = body || {};
+  if (
+    !first_name ||
+    !last_name ||
+    !email ||
+    !username ||
+    !password ||
+    !hire_date ||
+    salary == null
+  ) {
+    return {
+      data: {
+        error:
+          'Missing required fields: first_name, last_name, email, username, password, hire_date, salary',
+      },
+      status: 400,
+    };
   }
   const jobRole = role === 'admin' ? 'admin' : 'worker';
   const conn = await pool.getConnection();
   try {
     const [r] = await conn.execute(
-      `INSERT INTO worker (supervisor_id, first_name, last_name, role, hire_date, salary, phone)
-       VALUES (NULL, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO Worker (supervisor_id, enclosure_id, first_name, last_name, role, hire_date, salary)
+       VALUES (NULL, NULL, ?, ?, ?, ?, ?)`,
       [
         String(first_name).trim(),
         String(last_name).trim(),
         jobRole,
-        hire_date && String(hire_date).trim() || null,
-        salary != null ? Number(salary) : null,
-        phone != null ? String(phone).trim() : null,
+        (hire_date && String(hire_date).trim()) || null,
+        Number(salary),
       ],
     );
     const workerId = r.insertId;
     const passwordHash = await hashPassword(String(password));
     await conn.execute(
-      `INSERT INTO user_account (worker_id, customer_id, username, password_hash, role, is_active)
-       VALUES (?, NULL, ?, ?, ?, 1)`,
-      [workerId, String(username).trim(), passwordHash, jobRole],
+      `INSERT INTO UserAccount (worker_id, customer_id, email, username, password, role, is_active)
+       VALUES (?, NULL, ?, ?, ?, ?, 1)`,
+      [
+        workerId,
+        String(email).trim().toLowerCase(),
+        String(username).trim(),
+        passwordHash,
+        jobRole,
+      ],
     );
     return { data: { success: true, worker_id: workerId }, status: 201 };
   } catch (err) {
