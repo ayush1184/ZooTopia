@@ -14,12 +14,55 @@ function getInitials(username) {
 }
 
 const navLinks = [
-  { label: 'Visit', href: '#visit' },
-  { label: 'Animals', href: '/animals' },
-  { label: 'Enclosures', href: '/enclosures' },
-  { label: 'Experiences', href: '#experiences' },
-  { label: 'Events', href: '#events' },
-  { label: 'Support', href: '#support' },
+  {
+    label: 'Visit',
+    href: '#visit',
+    children: [
+      { label: 'Plan Your Visit', href: '#visit' },
+      { label: 'Tickets', href: '#tickets' },
+      { label: 'Hours & Information', href: '#hours' },
+    ],
+  },
+  {
+    label: 'Animals',
+    href: '/animals',
+    children: [
+      { label: 'All Animals', href: '/animals' },
+      { label: 'Featured Species', href: '#featured-animals' },
+      { label: 'Animal Encounters', href: '#animal-encounters' },
+    ],
+  },
+  {
+    label: 'Enclosures',
+    href: '/enclosures',
+  },
+  {
+    label: 'Experiences',
+    href: '#experiences',
+    children: [
+      { label: 'Keeper Talks', href: '#experiences' },
+      { label: 'Behind the Scenes', href: '#behind-the-scenes' },
+      { label: 'Family Activities', href: '#family-activities' },
+    ],
+  },
+  {
+    label: 'Events',
+    href: '#events',
+    children: [
+      { label: 'Upcoming Events', href: '#events' },
+      { label: 'Seasonal Events', href: '#seasonal-events' },
+      { label: 'Private Events', href: '#private-events' },
+    ],
+  },
+  {
+    label: 'Support',
+    href: '#support',
+    children: [
+      { label: 'Donate', href: '#donate' },
+      { label: 'Membership', href: '#membership' },
+      { label: 'Contact Us', href: '#contact' },
+    ],
+  },
 ]
 
 function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
@@ -258,7 +301,7 @@ function SignUpModal({ isOpen, onClose }) {
       }
       form.reset()
       onClose()
-    } catch (err) {
+    } catch {
       setError('Unable to reach server. Please try again.')
     } finally {
       setLoading(false)
@@ -463,7 +506,6 @@ export default function Header() {
 
   return (
     <header className="sticky top-0 z-50 bg-card shadow-md">
-      {/* Top bar */}
       <div className="h-16 lg:h-20 max-w-7xl mx-auto px-4 flex items-center justify-between">
         <a href="/" className="header-logo flex items-center gap-3">
           <div
@@ -481,7 +523,6 @@ export default function Header() {
           
         </a>
 
-        {/* Desktop: Avatar when signed in, else Sign in / Sign up */}
         <div className="hidden lg:flex items-center gap-3" ref={avatarRef}>
           {user ? (
             <div className="relative">
@@ -551,56 +592,105 @@ export default function Header() {
         </button>
       </div>
 
-      {/* Desktop nav bar */}
       <nav className="hidden lg:block bg-zoo-dark h-12" aria-label="Main navigation">
         <div className="max-w-7xl mx-auto px-4 h-full flex items-center gap-8">
-          {navLinks.map(({ label, href }) =>
-            href.startsWith('/') ? (
-              <Link
-                key={href}
-                to={href}
-                className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium"
-              >
-                {label}
-              </Link>
-            ) : (
-              <a
-                key={href}
-                href={href}
-                className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium"
-              >
-                {label}
-              </a>
-            )
-          )}
-        </div>
-      </nav>
-
-      {/* Mobile menu */}
-      {mobileOpen && (
-        <div className="lg:hidden bg-card border-t border-border shadow-lg">
-          <nav className="max-w-7xl mx-auto px-4 py-4 flex flex-col gap-4" aria-label="Mobile navigation">
-            {navLinks.map(({ label, href }) =>
-              href.startsWith('/') ? (
+          {navLinks.map((item) => (
+            <div key={item.label} className="relative group h-full flex items-center">
+              {item.href.startsWith('/') ? (
                 <Link
-                  key={href}
-                  to={href}
-                  className="font-heading text-foreground hover:text-primary py-2"
-                  onClick={() => setMobileOpen(false)}
+                  to={item.href}
+                  className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium h-full flex items-center"
                 >
-                  {label}
+                  {item.label}
                 </Link>
               ) : (
                 <a
-                  key={href}
-                  href={href}
-                  className="font-heading text-foreground hover:text-primary py-2"
-                  onClick={() => setMobileOpen(false)}
+                  href={item.href}
+                  className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium h-full flex items-center"
                 >
-                  {label}
+                  {item.label}
                 </a>
-              )
-            )}
+              )}
+
+              {item.children && (
+                <div className="absolute left-0 top-full hidden group-hover:block bg-white shadow-lg min-w-[240px] py-2 z-50 rounded-sm">
+                  {item.children.map((child) =>
+                    child.href.startsWith('/') ? (
+                      <Link
+                        key={child.label}
+                        to={child.href}
+                        className="block px-5 py-3 text-sm text-black hover:bg-gray-100 transition-colors"
+                      >
+                        {child.label}
+                      </Link>
+                    ) : (
+                      <a
+                        key={child.label}
+                        href={child.href}
+                        className="block px-5 py-3 text-sm text-black hover:bg-gray-100 transition-colors"
+                      >
+                        {child.label}
+                      </a>
+                    )
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      </nav>
+
+      {mobileOpen && (
+        <div className="lg:hidden bg-card border-t border-border shadow-lg">
+          <nav className="max-w-7xl mx-auto px-4 py-4 flex flex-col gap-4" aria-label="Mobile navigation">
+            {navLinks.map((item) => (
+              <div key={item.label} className="flex flex-col">
+                {item.href.startsWith('/') ? (
+                  <Link
+                    to={item.href}
+                    className="font-heading text-foreground hover:text-primary py-2"
+                    onClick={() => setMobileOpen(false)}
+                  >
+                    {item.label}
+                  </Link>
+                ) : (
+                  <a
+                    href={item.href}
+                    className="font-heading text-foreground hover:text-primary py-2"
+                    onClick={() => setMobileOpen(false)}
+                  >
+                    {item.label}
+                  </a>
+                )}
+
+                {item.children && (
+                  <div className="ml-4 flex flex-col border-l border-border pl-4">
+                    {item.children.map((child) =>
+                      child.href.startsWith('/') ? (
+                        <Link
+                          key={child.label}
+                          to={child.href}
+                          className="text-sm text-muted-foreground hover:text-primary py-1.5"
+                          onClick={() => setMobileOpen(false)}
+                        >
+                          {child.label}
+                        </Link>
+                      ) : (
+                        <a
+                          key={child.label}
+                          href={child.href}
+                          className="text-sm text-muted-foreground hover:text-primary py-1.5"
+                          onClick={() => setMobileOpen(false)}
+                        >
+                          {child.label}
+                        </a>
+                      )
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+
             <div className="flex flex-col gap-2 pt-4 border-t border-border">
               {user ? (
                 <>
