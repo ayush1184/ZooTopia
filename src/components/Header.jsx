@@ -14,6 +14,7 @@ function getInitials(username) {
 }
 
 const navLinks = [
+
   {
     label: 'Visit',
     href: '#visit',
@@ -54,15 +55,7 @@ const navLinks = [
       { label: 'Private Events', href: '#private-events' },
     ],
   },
-  {
-    label: 'Support',
-    href: '#support',
-    children: [
-      { label: 'Donate', href: '#donate' },
-      { label: 'Membership', href: '#membership' },
-      { label: 'Contact Us', href: '#contact' },
-    ],
-  },
+
 ]
 
 function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {

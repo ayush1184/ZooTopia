@@ -31,11 +31,36 @@ const pool = mysql.createPool({
 });
 
 const STAFF_ROLES = [
-  { jobRole: 'zookeeper', username: 'zookeeper@zootopia.example', firstName: 'Zoe', lastName: 'Keeper' },
-  { jobRole: 'veterinarian', username: 'vet@zootopia.example', firstName: 'Victor', lastName: 'Vet' },
-  { jobRole: 'vendor', username: 'vendor@zootopia.example', firstName: 'Vera', lastName: 'Vendor' },
-  { jobRole: 'cleaner', username: 'cleaner@zootopia.example', firstName: 'Carl', lastName: 'Cleaner' },
-  { jobRole: 'admin', username: 'admin@zootopia.example', firstName: 'Alex', lastName: 'Admin' },
+  {
+    jobRole: 'zookeeper',
+    username: 'zookeeper@zootopia.example',
+    firstName: 'Zoe',
+    lastName: 'Keeper',
+  },
+  {
+    jobRole: 'veterinarian',
+    username: 'vet@zootopia.example',
+    firstName: 'Victor',
+    lastName: 'Vet',
+  },
+  {
+    jobRole: 'vendor',
+    username: 'vendor@zootopia.example',
+    firstName: 'Vera',
+    lastName: 'Vendor',
+  },
+  {
+    jobRole: 'cleaner',
+    username: 'cleaner@zootopia.example',
+    firstName: 'Carl',
+    lastName: 'Cleaner',
+  },
+  {
+    jobRole: 'admin',
+    username: 'admin@zootopia.example',
+    firstName: 'Alex',
+    lastName: 'Admin',
+  },
 ];
 
 async function seedExampleRoles() {
@@ -91,8 +116,12 @@ async function seedExampleRoles() {
       console.log('  ' + jobRole + ': ' + username);
     }
 
-    console.log('\nExample users seeded. Password for all: ' + EXAMPLE_PASSWORD);
-    console.log('Sign in as Customer for customer@zootopia.example; as Worker for staff accounts.');
+    console.log(
+      '\nExample users seeded. Password for all: ' + EXAMPLE_PASSWORD,
+    );
+    console.log(
+      'Sign in as Customer for customer@zootopia.example; as Worker for staff accounts.',
+    );
   } catch (err) {
     console.error('Seed failed:', err.message);
     process.exit(1);
