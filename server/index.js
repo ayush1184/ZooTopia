@@ -109,6 +109,12 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
+  const enclosureIdMatch = url.pathname.match(/^\/api\/enclosures\/(\d+)$/);
+  if (enclosureIdMatch && req.method === 'GET') {
+    const response = await getEnclosure(Number(enclosureIdMatch[1]));
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
   if (url.pathname.startsWith('/api/admin/')) {
     const response = await handleAdmin(req, url);
     jsonResponse(res, response.data, response.status, response.headers || {});
@@ -506,6 +512,53 @@ async function listEnclosures() {
   } catch (err) {
     console.error('listEnclosures:', err);
     return { data: { error: 'Failed to list enclosures' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function getEnclosure(enclosureId) {
+  const conn = await pool.getConnection();
+  try {
+    const [enclosureRows] = await conn.execute(
+      `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost
+       FROM Enclosure
+       WHERE enclosure_id = ?`,
+      [enclosureId],
+    );
+
+    if (enclosureRows.length === 0) {
+      return { data: { error: 'Enclosure not found' }, status: 404 };
+    }
+
+    const [animals] = await conn.execute(
+      `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
+              a.common_name AS species_name, a.scientific_name
+       FROM Animal a
+       WHERE a.enclosure_id = ?
+       ORDER BY a.common_name, a.name`,
+      [enclosureId],
+    );
+
+    const [events] = await conn.execute(
+      `SELECT event_id, name, description, event_datetime, duration_minutes
+       FROM Event
+       WHERE enclosure_id = ?
+       ORDER BY event_datetime`,
+      [enclosureId],
+    );
+
+    return {
+      data: {
+        enclosure: enclosureRows[0],
+        animals,
+        events,
+      },
+      status: 200,
+    };
+  } catch (err) {
+    console.error('getEnclosure:', err);
+    return { data: { error: 'Failed to load enclosure' }, status: 500 };
   } finally {
     conn.release();
   }
