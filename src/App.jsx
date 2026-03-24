@@ -2,7 +2,6 @@ import { Routes, Route } from 'react-router-dom'
 import Header from './components/Header'
 import HeroBanner from './components/HeroBanner'
 import ZooHoursBar from './components/ZooHoursBar'
-import Experiences from './components/Experiences'
 import LiveDisplays from './components/LiveDisplays'
 import PromoGrid from './components/PromoGrid'
 import Footer from './components/Footer'
@@ -22,7 +21,6 @@ function App() {
               <>
                 <HeroBanner/>
                 <ZooHoursBar/>
-                <Experiences/>
                 <LiveDisplays/>
                 <PromoGrid/>
               </>
