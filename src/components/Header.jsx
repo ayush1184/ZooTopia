@@ -467,14 +467,18 @@ export default function Header() {
       <div className="h-16 lg:h-20 max-w-7xl mx-auto px-4 flex items-center justify-between">
         <a href="/" className="header-logo flex items-center gap-3">
           <div
-            className="w-10 h-10 lg:w-12 lg:h-12 rounded-full bg-primary flex items-center justify-center shrink-0"
-            aria-hidden
+            className="w-10 h-10 lg:w-12 lg:h-12 rounded-full bg-primary flex items-center justify-center shrink-0 overflow-hidden"
           >
-            <span className="font-heading text-primary-foreground text-lg font-bold">Z</span>
+            <img
+              src="/favicon.svg"
+              alt="Zoo logo"
+              className="w-full h-full object-contain"
+            />
           </div>
-          <span className="font-heading text-xl lg:text-2xl font-bold text-foreground tracking-tight">
-            H-Town Zootopia
+          <span className="font-heading text-xl lg:text-2xl font-bold text-foreground tracking-tight">  
+            H-TOWN ZOOTOPIA
           </span>
+          
         </a>
 
         {/* Desktop: Avatar when signed in, else Sign in / Sign up */}
