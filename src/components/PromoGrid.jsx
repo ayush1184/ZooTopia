@@ -1,14 +1,6 @@
 const promos = [
   {
     id: 1,
-    label: 'Stay',
-    title: 'Zoo Hotel',
-    cta: 'Book a package',
-    image: '/assets/promo-hotel.jpg',
-    href: '#hotel',
-  },
-  {
-    id: 2,
     label: 'Shop',
     title: 'Gift Shop',
     cta: 'Browse merchandise',
@@ -16,13 +8,21 @@ const promos = [
     href: '#shop',
   },
   {
+    id: 2,
+    label: 'Food Stops',
+    title: 'Zoo Food Stands',
+    cta: 'View Menus',
+    image: '/assets/promo-foodstand.jpg',
+    href: '#restaurants',
+  }, 
+  {
     id: 3,
-    label: 'Events',
-    title: 'Zoo Weddings',
-    cta: 'Plan your event',
-    image: '/assets/promo-wedding.jpg',
-    href: '#weddings',
-  },
+    label: 'Zoo Exploring',
+    title: 'Map your Adventure',
+    cta: 'View our Map',
+    image: '/assets/explorer-basecamp.jpg',
+    href: '#map',
+  }, 
 ]
 
 export default function PromoGrid() {
@@ -30,9 +30,9 @@ export default function PromoGrid() {
     <section className="py-16 bg-background">
       <div className="max-w-7xl mx-auto px-4">
         <div className="mb-8">
-          <p className="text-muted-foreground text-sm uppercase tracking-wider mb-2">Get involved</p>
+          <p className="text-muted-foreground text-sm uppercase tracking-wider mb-2">Be involved</p>
           <h2 className="font-heading text-3xl md:text-4xl font-bold text-foreground">
-            More Ways to Connect
+            All Part of the Experience!
           </h2>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -40,6 +40,12 @@ export default function PromoGrid() {
             <a
               key={promo.id}
               href={promo.href}
+              onClick={(e) => {
+              if (promo.id === 3) {
+                e.preventDefault()
+                window.open('/zoo-map.svg', '_blank')
+              }
+            }}
               className="group relative aspect-[3/4] rounded-lg overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 block"
             >
               <img

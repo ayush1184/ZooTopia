@@ -3,28 +3,28 @@ import { ArrowRight } from 'lucide-react'
 const experiences = [
   {
     id: 1,
-    title: 'Animal Encounter',
+    title: 'Get Your Tickets!',
     description: 'Get up close and personal with our animals. A memorable experience for all ages.',
-    price: '$5 per person',
+    note: 'Click for more information!',
     image: '/assets/experience-encounter.jpg',
-    href: '#encounter',
+    href: '#tickets',
   },
   {
     id: 2,
-    title: 'Safari Tour',
-    description: 'Explore the savanna and meet giraffes, zebras, and more. Tours daily.',
-    price: 'Included with admission',
+    title: 'Upcoming Events',
+    description: 'Join us for special seasonal and educational events at ZooTopia!',
+    note: 'Included with admission. Click for details!',
     image: '/assets/experience-safari.jpg',
-    href: '#safari',
+    href: '#events',
   },
   {
     id: 3,
-    title: 'VIP Experience',
-    description: 'Exclusive behind-the-scenes access and keeper talks. Perfect for animal lovers.',
-    price: '$75 per person',
-    image: '/assets/experience-vip.jpg',
-    href: '#vip',
-  },
+    title: 'Memberships',
+    description: 'Become part of the ZooTopia family with exclusive benefits and year-round fun!',
+    note: 'Click for details!',
+    image: '/assets/experience-family.png',
+    href: '#membership',
+  }
 ]
 
 export default function Experiences() {
@@ -35,15 +35,9 @@ export default function Experiences() {
           <div>
             <p className="text-muted-foreground text-sm uppercase tracking-wider mb-2">What to do</p>
             <h2 className="font-heading text-3xl md:text-4xl font-bold text-foreground">
-              Experiences
+              Experience ZooTopia!
             </h2>
           </div>
-          <a
-            href="#all-experiences"
-            className="font-heading text-sm font-semibold tracking-wider text-primary hover:text-secondary transition-colors shrink-0"
-          >
-            View All ▸
-          </a>
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {experiences.map((item) => (
@@ -64,10 +58,7 @@ export default function Experiences() {
                   {item.title}
                 </h3>
                 <p className="text-muted-foreground text-sm mb-3">{item.description}</p>
-                <p className="font-semibold text-accent text-sm mb-3">{item.price}</p>
-                <span className="font-heading text-sm font-semibold tracking-wider text-primary group-hover:text-secondary transition-colors inline-flex items-center gap-1">
-                  Learn more <ArrowRight size={16} className="shrink-0" />
-                </span>
+                <p className="font-semibold text-accent text-sm mb-3">{item.note}</p>
               </div>
             </a>
           ))}
