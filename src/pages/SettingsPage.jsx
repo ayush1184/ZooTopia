@@ -77,7 +77,7 @@ export default function SettingsPage() {
       <div className="max-w-2xl mx-auto px-4 py-8">
         <h1 className="font-heading text-2xl font-bold text-foreground mb-2">Account settings</h1>
         <p className="text-muted-foreground capitalize">Account type: {profile.type}</p>
-        {profile.role === 'admin' && (
+        {String(profile.role ?? '').toLowerCase() === 'admin' && (
           <div className="mt-4">
             <AdminSection showTitle={false} />
           </div>

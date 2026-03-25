@@ -212,8 +212,13 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (url.pathname.startsWith('/api/admin/')) {
-    const response = await handleAdmin(req, url);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    try {
+      const response = await handleAdmin(req, url);
+      jsonResponse(res, response.data, response.status, response.headers || {});
+    } catch (err) {
+      console.error('admin route:', err);
+      jsonResponse(res, { error: 'Request failed' }, 500);
+    }
     return;
   }
   jsonResponse(res, { error: 'Not found' }, 404);
@@ -397,7 +402,7 @@ async function handleSignin(req) {
         customer_id: user.customer_id,
         worker_id: null,
         username: username.trim(),
-        role: user.role,
+        role: String(user.role ?? '').trim().toLowerCase(),
       });
       const cookieParts = [
         `${SESSION_COOKIE_NAME}=${sid}`,
@@ -408,11 +413,12 @@ async function handleSignin(req) {
         `Max-Age=${SESSION_MAX_AGE_SEC}`,
       ].filter(Boolean);
       const cookie = cookieParts.join('; ');
+      const normRole = String(user.role ?? '').trim().toLowerCase();
       return {
         data: {
           success: true,
           username: username.trim(),
-          role: user.role,
+          role: normRole,
           customer_id: user.customer_id,
         },
         status: 200,
@@ -432,7 +438,7 @@ async function handleSignin(req) {
         customer_id: null,
         worker_id: user.worker_id,
         username: username.trim(),
-        role: user.role,
+        role: String(user.role ?? '').trim().toLowerCase(),
       });
       const cookieParts = [
         `${SESSION_COOKIE_NAME}=${sid}`,
@@ -443,11 +449,12 @@ async function handleSignin(req) {
         `Max-Age=${SESSION_MAX_AGE_SEC}`,
       ].filter(Boolean);
       const cookie = cookieParts.join('; ');
+      const normRole = String(user.role ?? '').trim().toLowerCase();
       return {
         data: {
           success: true,
           username: username.trim(),
-          role: user.role,
+          role: normRole,
           worker_id: user.worker_id,
         },
         status: 200,
@@ -567,12 +574,30 @@ function getSession(req) {
   return session;
 }
 
-function requireAdmin(req) {
+async function requireAdmin(req) {
   const session = getSession(req);
-  if (!session || session.role !== 'admin') {
-    return { data: { error: 'Forbidden' }, status: 403 };
+  if (!session?.user_account_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
   }
-  return null;
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT role FROM UserAccount WHERE user_account_id = ? AND is_active = 1`,
+      [session.user_account_id],
+    );
+    if (rows.length === 0) {
+      return { data: { error: 'Unauthorized' }, status: 401 };
+    }
+    const role = String(rows[0].role ?? '')
+      .trim()
+      .toLowerCase();
+    if (role !== 'admin') {
+      return { data: { error: 'Forbidden' }, status: 403 };
+    }
+    return null;
+  } finally {
+    conn.release();
+  }
 }
 
 async function listAnimals() {
@@ -686,7 +711,7 @@ async function getEnclosure(enclosureId) {
 }
 
 async function handleAdmin(req, url) {
-  const forbidden = requireAdmin(req);
+  const forbidden = await requireAdmin(req);
   if (forbidden) return forbidden;
 
   const path = url.pathname;
@@ -725,6 +750,12 @@ async function adminListSpecies() {
       'SELECT species_id, common_name, scientific_name FROM species ORDER BY common_name',
     );
     return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('adminListSpecies:', err);
+    return {
+      data: { error: 'Could not load species (check database / species table).' },
+      status: 500,
+    };
   } finally {
     conn.release();
   }
