@@ -6,7 +6,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://api.zoo.ayushkrsingh.work/api/:path*"
+      "destination": "https://api.ayushkrsingh.work/api/:path*"
     },
     {
       "source": "/(.*)",
