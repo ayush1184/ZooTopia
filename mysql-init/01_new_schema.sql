@@ -281,3 +281,31 @@ CREATE TABLE UserAccount (
         ON UPDATE CASCADE ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
+-- =========================
+-- Triggers
+-- =========================
+
+DROP TRIGGER IF EXISTS trg_after_animal_insert;
+DROP TRIGGER IF EXISTS trg_after_animal_delete;
+
+DELIMITER $$
+
+CREATE TRIGGER trg_after_animal_insert
+AFTER INSERT ON Animal
+FOR EACH ROW
+BEGIN
+    UPDATE Enclosure
+    SET current_occupancy = current_occupancy + 1
+    WHERE enclosure_id = NEW.enclosure_id;
+END$$
+
+CREATE TRIGGER trg_after_animal_delete
+AFTER DELETE ON Animal
+FOR EACH ROW
+BEGIN
+    UPDATE Enclosure
+    SET current_occupancy = current_occupancy - 1
+    WHERE enclosure_id = OLD.enclosure_id;
+END$$
+
+DELIMITER ;
