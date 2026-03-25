@@ -17,7 +17,7 @@ const slides = [
     subtitle: 'Up close & personal',
     title: 'Upcoming Events',
     cta: 'View Events',
-    ctaHref: '#events',
+    ctaHref: '/events',
   },
   {
     id: 3,

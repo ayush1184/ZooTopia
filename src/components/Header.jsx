@@ -47,11 +47,11 @@ const navLinks = [
   },
   {
     label: 'Events',
-    href: '#events',
+    href: '/events',
     children: [
-      { label: 'Upcoming Events', href: '#events' },
-      { label: 'Seasonal Events', href: '#seasonal-events' },
-      { label: 'Private Events', href: '#private-events' },
+      { label: 'Upcoming Events', href: '/events' },
+      { label: 'Seasonal Events', href: '/events' },
+      { label: 'Private Events', href: '/events' },
     ],
   },
   {
