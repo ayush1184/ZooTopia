@@ -7,6 +7,7 @@ import bcrypt from 'bcrypt';
 const port = Number(process.env.API_PORT) || 3001;
 const SESSION_COOKIE_NAME = 'sid';
 const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
+const isProduction = process.env.NODE_ENV === 'production';
 
 const sessions = new Map();
 
@@ -23,7 +24,8 @@ function parseCookies(req) {
 
 function createSession(payload) {
   const sid = crypto.randomBytes(16).toString('hex');
-  sessions.set(sid, { ...payload, createdAt: Date.now() });
+  const now = Date.now();
+  sessions.set(sid, { ...payload, createdAt: now, expiresAt: now + SESSION_MAX_AGE_SEC * 1000 });
   return sid;
 }
 // When MySQL runs in Docker, connections from the host appear as 192.168.65.1.
@@ -71,8 +73,102 @@ function jsonResponse(res, data, status = 200, extraHeaders = {}) {
   res.end(JSON.stringify(data));
 }
 
+// Very small in-memory rate limiter for class-project security hardening.
+// Buckets are per-IP, per-endpoint group.
+const rateLimits = new Map();
+const RATE_LIMITS = {
+  signin: { max: 10, windowMs: 15 * 60 * 1000 }, // 10 / 15 min
+  signup: { max: 5, windowMs: 15 * 60 * 1000 }, // 5 / 15 min
+  admin: { max: 30, windowMs: 60 * 60 * 1000 }, // 30 / hour
+};
+
+function getClientIp(req) {
+  const xf = req.headers['x-forwarded-for'];
+  if (typeof xf === 'string' && xf.trim()) {
+    return xf.split(',')[0].trim();
+  }
+  const cf = req.headers['cf-connecting-ip'];
+  if (typeof cf === 'string' && cf.trim()) {
+    return cf.trim();
+  }
+  const ip = req.socket?.remoteAddress || 'unknown';
+  return ip.replace(/^::ffff:/, '');
+}
+
+function checkRateLimit({ ip, bucket, max, windowMs }) {
+  const now = Date.now();
+  const key = `${ip}:${bucket}`;
+  const existing = rateLimits.get(key);
+  if (!existing || now >= existing.resetAt) {
+    rateLimits.set(key, { count: 1, resetAt: now + windowMs });
+    return { allowed: true };
+  }
+
+  if (existing.count >= max) {
+    const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+
+  existing.count += 1;
+  return { allowed: true };
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host}`);
+
+  const clientIp = getClientIp(req);
+  if (req.method === 'POST' && url.pathname === '/api/signin') {
+    const rl = checkRateLimit({
+      ip: clientIp,
+      bucket: 'signin',
+      max: RATE_LIMITS.signin.max,
+      windowMs: RATE_LIMITS.signin.windowMs,
+    });
+    if (!rl.allowed) {
+      jsonResponse(
+        res,
+        { error: 'Too many requests' },
+        429,
+        rl.retryAfterSec ? { 'Retry-After': String(rl.retryAfterSec) } : {},
+      );
+      return;
+    }
+  }
+  if (req.method === 'POST' && url.pathname === '/api/signup') {
+    const rl = checkRateLimit({
+      ip: clientIp,
+      bucket: 'signup',
+      max: RATE_LIMITS.signup.max,
+      windowMs: RATE_LIMITS.signup.windowMs,
+    });
+    if (!rl.allowed) {
+      jsonResponse(
+        res,
+        { error: 'Too many requests' },
+        429,
+        rl.retryAfterSec ? { 'Retry-After': String(rl.retryAfterSec) } : {},
+      );
+      return;
+    }
+  }
+  if (url.pathname.startsWith('/api/admin/')) {
+    const rl = checkRateLimit({
+      ip: clientIp,
+      bucket: 'admin',
+      max: RATE_LIMITS.admin.max,
+      windowMs: RATE_LIMITS.admin.windowMs,
+    });
+    if (!rl.allowed) {
+      jsonResponse(
+        res,
+        { error: 'Too many requests' },
+        429,
+        rl.retryAfterSec ? { 'Retry-After': String(rl.retryAfterSec) } : {},
+      );
+      return;
+    }
+  }
+
   if (url.pathname === '/api/signup' && req.method === 'POST') {
     const response = await handleSignup(req);
     jsonResponse(res, response.data, response.status, response.headers || {});
@@ -303,7 +399,15 @@ async function handleSignin(req) {
         username: username.trim(),
         role: user.role,
       });
-      const cookie = `${SESSION_COOKIE_NAME}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SEC}`;
+      const cookieParts = [
+        `${SESSION_COOKIE_NAME}=${sid}`,
+        'Path=/',
+        'HttpOnly',
+        'SameSite=Lax',
+        isProduction ? 'Secure' : null,
+        `Max-Age=${SESSION_MAX_AGE_SEC}`,
+      ].filter(Boolean);
+      const cookie = cookieParts.join('; ');
       return {
         data: {
           success: true,
@@ -330,7 +434,15 @@ async function handleSignin(req) {
         username: username.trim(),
         role: user.role,
       });
-      const cookie = `${SESSION_COOKIE_NAME}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SEC}`;
+      const cookieParts = [
+        `${SESSION_COOKIE_NAME}=${sid}`,
+        'Path=/',
+        'HttpOnly',
+        'SameSite=Lax',
+        isProduction ? 'Secure' : null,
+        `Max-Age=${SESSION_MAX_AGE_SEC}`,
+      ].filter(Boolean);
+      const cookie = cookieParts.join('; ');
       return {
         data: {
           success: true,
@@ -354,12 +466,7 @@ async function handleSignin(req) {
 }
 
 async function handleMe(req) {
-  const cookies = parseCookies(req);
-  const sid = cookies[SESSION_COOKIE_NAME];
-  if (!sid) {
-    return { data: { error: 'Unauthorized' }, status: 401 };
-  }
-  const session = sessions.get(sid);
+  const session = getSession(req);
   if (!session) {
     return { data: { error: 'Unauthorized' }, status: 401 };
   }
@@ -431,7 +538,15 @@ async function handleSignout(req) {
   if (sid) {
     sessions.delete(sid);
   }
-  const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+  const cookieParts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    isProduction ? 'Secure' : null,
+    'Max-Age=0',
+  ].filter(Boolean);
+  const clearCookie = cookieParts.join('; ');
   return {
     data: { success: true },
     status: 200,
@@ -443,7 +558,13 @@ function getSession(req) {
   const cookies = parseCookies(req);
   const sid = cookies[SESSION_COOKIE_NAME];
   if (!sid) return null;
-  return sessions.get(sid) || null;
+  const session = sessions.get(sid) || null;
+  if (!session) return null;
+  if (session.expiresAt && Date.now() > session.expiresAt) {
+    sessions.delete(sid);
+    return null;
+  }
+  return session;
 }
 
 function requireAdmin(req) {
