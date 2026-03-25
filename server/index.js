@@ -692,10 +692,18 @@ async function handleAdmin(req, url) {
   const path = url.pathname;
   const method = req.method;
 
+  if (path === '/api/admin/species' && method === 'GET')
+    return await adminListSpecies();
+  if (path === '/api/admin/species' && method === 'POST')
+    return await adminCreateSpecies(req);
   if (path === '/api/admin/enclosures' && method === 'GET')
     return await adminListEnclosures();
   if (path === '/api/admin/enclosures' && method === 'POST')
     return await adminCreateEnclosure(req);
+  if (path === '/api/admin/ticket-types' && method === 'POST')
+    return await adminCreateTicketType(req);
+  if (path === '/api/admin/membership-types' && method === 'POST')
+    return await adminCreateMembershipType(req);
   if (path === '/api/admin/animals' && method === 'POST')
     return await adminCreateAnimal(req);
   if (path === '/api/admin/events' && method === 'POST')
@@ -893,6 +901,8 @@ async function adminCreateEvent(req) {
       status: 400,
     };
   }
+  let eventDt = String(event_datetime).trim().replace('T', ' ');
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(eventDt)) eventDt += ':00';
   const conn = await pool.getConnection();
   try {
     const [r] = await conn.execute(
@@ -902,7 +912,7 @@ async function adminCreateEvent(req) {
         Number(enclosure_id),
         String(name).trim(),
         description != null ? String(description).trim() : null,
-        event_datetime || null,
+        eventDt,
         Number(duration_minutes),
       ],
     );
