@@ -14,48 +14,13 @@ function getInitials(username) {
 }
 
 const navLinks = [
-
-  {
-    label: 'Visit',
-    href: '#visit',
-    children: [
-      { label: 'Plan Your Visit', href: '#visit' },
-      { label: 'Tickets', href: '#tickets' },
-      { label: 'Hours & Information', href: '#hours' },
-    ],
-  },
-  {
-    label: 'Animals',
-    href: '/animals',
-    children: [
-      { label: 'All Animals', href: '/animals' },
-      { label: 'Featured Species', href: '#featured-animals' },
-      { label: 'Animal Encounters', href: '#animal-encounters' },
-    ],
-  },
-  {
-    label: 'Enclosures',
-    href: '/enclosures',
-  },
-  {
-    label: 'Experiences',
-    href: '#experiences',
-    children: [
-      { label: 'Keeper Talks', href: '#experiences' },
-      { label: 'Behind the Scenes', href: '#behind-the-scenes' },
-      { label: 'Family Activities', href: '#family-activities' },
-    ],
-  },
-  {
-    label: 'Events',
-    href: '#events',
-    children: [
-      { label: 'Upcoming Events', href: '#events' },
-      { label: 'Seasonal Events', href: '#seasonal-events' },
-      { label: 'Private Events', href: '#private-events' },
-    ],
-  },
-
+  { label: 'Visit', href: '#visit' },
+  { label: 'Animals', href: '/animals' },
+  { label: 'Enclosures', href: '/enclosures' },
+  { label: 'Experiences', href: '#experiences' },
+  { label: 'Events', href: '#events' },
+  { label: 'Support', href: '/support',
+}
 ]
 
 function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
@@ -178,20 +143,33 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
               <span className="font-medium text-foreground capitalize">{userType}</span>
               <button
                 type="button"
-                onClick={() => { setUserType(null); setError(null); setNotice(null) }}
+                onClick={() => {
+                  setUserType(null)
+                  setError(null)
+                  setNotice(null)
+                }}
                 className="text-xs text-primary hover:underline"
               >
                 Change
               </button>
             </div>
             {error && (
-              <p className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400 text-sm" role="alert">
+              <p
+                className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400 text-sm"
+                role="alert"
+              >
                 {error}
               </p>
             )}
             {notice === 'signup' && (
-              <div className="mb-4 px-3 py-2 rounded-sm bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm" role="alert">
-                <p className="mb-2">No account found with that username. Please sign up to create a customer account.</p>
+              <div
+                className="mb-4 px-3 py-2 rounded-sm bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm"
+                role="alert"
+              >
+                <p className="mb-2">
+                  No account found with that username. Please sign up to create a customer
+                  account.
+                </p>
                 <button
                   type="button"
                   onClick={handleOpenSignUp}
@@ -202,13 +180,20 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
               </div>
             )}
             {notice === 'worker_admin' && (
-              <p className="mb-4 px-3 py-2 rounded-sm bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm" role="alert">
-                Your login credentials were not found. Please ask an Administrator to create your account.
+              <p
+                className="mb-4 px-3 py-2 rounded-sm bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm"
+                role="alert"
+              >
+                Your login credentials were not found. Please ask an Administrator to create
+                your account.
               </p>
             )}
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
               <div>
-                <label htmlFor="signin-username" className="block text-sm font-medium text-foreground mb-1.5">
+                <label
+                  htmlFor="signin-username"
+                  className="block text-sm font-medium text-foreground mb-1.5"
+                >
                   Username
                 </label>
                 <input
@@ -222,7 +207,10 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
                 />
               </div>
               <div>
-                <label htmlFor="signin-password" className="block text-sm font-medium text-foreground mb-1.5">
+                <label
+                  htmlFor="signin-password"
+                  className="block text-sm font-medium text-foreground mb-1.5"
+                >
                   Password
                 </label>
                 <input
@@ -330,17 +318,20 @@ function SignUpModal({ isOpen, onClose }) {
           </button>
         </div>
         {error && (
-          <p className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400 text-sm" role="alert">
+          <p
+            className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400 text-sm"
+            role="alert"
+          >
             {error}
           </p>
         )}
-        <form
-          onSubmit={handleSubmit}
-          className="flex flex-col gap-4"
-        >
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label htmlFor="signup_first_name" className="block text-sm font-medium text-foreground mb-1.5">
+              <label
+                htmlFor="signup_first_name"
+                className="block text-sm font-medium text-foreground mb-1.5"
+              >
                 First name
               </label>
               <input
@@ -354,7 +345,10 @@ function SignUpModal({ isOpen, onClose }) {
               />
             </div>
             <div>
-              <label htmlFor="signup_last_name" className="block text-sm font-medium text-foreground mb-1.5">
+              <label
+                htmlFor="signup_last_name"
+                className="block text-sm font-medium text-foreground mb-1.5"
+              >
                 Last name
               </label>
               <input
@@ -369,7 +363,10 @@ function SignUpModal({ isOpen, onClose }) {
             </div>
           </div>
           <div>
-            <label htmlFor="signup_email" className="block text-sm font-medium text-foreground mb-1.5">
+            <label
+              htmlFor="signup_email"
+              className="block text-sm font-medium text-foreground mb-1.5"
+            >
               Email
             </label>
             <input
@@ -383,7 +380,10 @@ function SignUpModal({ isOpen, onClose }) {
             />
           </div>
           <div>
-            <label htmlFor="signup_phone" className="block text-sm font-medium text-foreground mb-1.5">
+            <label
+              htmlFor="signup_phone"
+              className="block text-sm font-medium text-foreground mb-1.5"
+            >
               Phone
             </label>
             <input
@@ -396,7 +396,10 @@ function SignUpModal({ isOpen, onClose }) {
             />
           </div>
           <div>
-            <label htmlFor="signup_date_of_birth" className="block text-sm font-medium text-foreground mb-1.5">
+            <label
+              htmlFor="signup_date_of_birth"
+              className="block text-sm font-medium text-foreground mb-1.5"
+            >
               Date of birth
             </label>
             <input
@@ -409,7 +412,10 @@ function SignUpModal({ isOpen, onClose }) {
             />
           </div>
           <div>
-            <label htmlFor="signup_username" className="block text-sm font-medium text-foreground mb-1.5">
+            <label
+              htmlFor="signup_username"
+              className="block text-sm font-medium text-foreground mb-1.5"
+            >
               Username
             </label>
             <input
@@ -423,7 +429,10 @@ function SignUpModal({ isOpen, onClose }) {
             />
           </div>
           <div>
-            <label htmlFor="signup_password" className="block text-sm font-medium text-foreground mb-1.5">
+            <label
+              htmlFor="signup_password"
+              className="block text-sm font-medium text-foreground mb-1.5"
+            >
               Password
             </label>
             <input
@@ -584,7 +593,7 @@ export default function Header() {
       <nav className="hidden lg:block bg-zoo-dark h-12" aria-label="Main navigation">
         <div className="max-w-7xl mx-auto px-4 h-full flex items-center gap-8">
           {navLinks.map((item) => (
-            <div key={item.label} className="relative group h-full flex items-center">
+            <div key={item.label} className="h-full flex items-center">
               {item.href.startsWith('/') ? (
                 <Link
                   to={item.href}
@@ -599,30 +608,6 @@ export default function Header() {
                 >
                   {item.label}
                 </a>
-              )}
-
-              {item.children && (
-                <div className="absolute left-0 top-full hidden group-hover:block bg-white shadow-lg min-w-[240px] py-2 z-50 rounded-sm">
-                  {item.children.map((child) =>
-                    child.href.startsWith('/') ? (
-                      <Link
-                        key={child.label}
-                        to={child.href}
-                        className="block px-5 py-3 text-sm text-black hover:bg-gray-100 transition-colors"
-                      >
-                        {child.label}
-                      </Link>
-                    ) : (
-                      <a
-                        key={child.label}
-                        href={child.href}
-                        className="block px-5 py-3 text-sm text-black hover:bg-gray-100 transition-colors"
-                      >
-                        {child.label}
-                      </a>
-                    )
-                  )}
-                </div>
               )}
             </div>
           ))}
@@ -650,32 +635,6 @@ export default function Header() {
                   >
                     {item.label}
                   </a>
-                )}
-
-                {item.children && (
-                  <div className="ml-4 flex flex-col border-l border-border pl-4">
-                    {item.children.map((child) =>
-                      child.href.startsWith('/') ? (
-                        <Link
-                          key={child.label}
-                          to={child.href}
-                          className="text-sm text-muted-foreground hover:text-primary py-1.5"
-                          onClick={() => setMobileOpen(false)}
-                        >
-                          {child.label}
-                        </Link>
-                      ) : (
-                        <a
-                          key={child.label}
-                          href={child.href}
-                          className="text-sm text-muted-foreground hover:text-primary py-1.5"
-                          onClick={() => setMobileOpen(false)}
-                        >
-                          {child.label}
-                        </a>
-                      )
-                    )}
-                  </div>
                 )}
               </div>
             ))}
@@ -717,14 +676,20 @@ export default function Header() {
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:text-primary"
-                    onClick={() => { setMobileOpen(false); setSignInOpen(true) }}
+                    onClick={() => {
+                      setMobileOpen(false)
+                      setSignInOpen(true)
+                    }}
                   >
                     Sign in
                   </button>
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm bg-primary text-primary-foreground text-center hover:opacity-90"
-                    onClick={() => { setMobileOpen(false); setSignUpOpen(true) }}
+                    onClick={() => {
+                      setMobileOpen(false)
+                      setSignUpOpen(true)
+                    }}
                   >
                     Sign up
                   </button>
@@ -738,7 +703,10 @@ export default function Header() {
       <SignInModal
         isOpen={signInOpen}
         onClose={() => setSignInOpen(false)}
-        onOpenSignUp={() => { setSignInOpen(false); setSignUpOpen(true) }}
+        onOpenSignUp={() => {
+          setSignInOpen(false)
+          setSignUpOpen(true)
+        }}
         onSignInSuccess={(data) => setUser(data)}
       />
       <SignUpModal isOpen={signUpOpen} onClose={() => setSignUpOpen(false)} />
