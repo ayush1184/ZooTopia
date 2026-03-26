@@ -55,6 +55,10 @@ const navLinks = [
     ],
   },
   {
+    label: 'Gift Shop',
+    href: '/giftshops',
+  },
+  {
     label: 'Support',
     href: '#support',
     children: [

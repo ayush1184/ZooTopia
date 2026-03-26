@@ -233,6 +233,17 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
+  if (url.pathname === '/api/giftshops' && req.method === 'GET') {
+    const response = await listGiftShops();
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  const giftShopsIdMatch = url.pathname.match(/^\/api\/giftshops\/(\d+)$/);
+  if (giftShopsIdMatch && req.method === 'GET') {
+    const response = await getGiftShop(Number(giftShopsIdMatch[1]));
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
   if (url.pathname.startsWith('/api/admin/')) {
     try {
       const response = await handleAdmin(req, url);
@@ -715,6 +726,44 @@ async function getTicket(ticketId) {
   } catch (err) {
     console.error('getTicket:', err);
     return { data: { error: 'Failed to load ticket' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listGiftShops() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT gift_shop_id, name, location, opening_time, closing_time
+       FROM GiftShop
+       ORDER BY name`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listGiftShops:', err);
+    return { data: { error: 'Failed to list gift shops' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function getGiftShop(giftShopId) {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT gift_shop_id, name, location, opening_time, closing_time
+       FROM GiftShop
+       WHERE gift_shop_id = ?`,
+      [giftShopId],
+    );
+    if (rows.length === 0) {
+      return { data: { error: 'Gift shop not found' }, status: 404 };
+    }
+    return { data: rows[0], status: 200 };
+  } catch (err) {
+    console.error('getGiftShop:', err);
+    return { data: { error: 'Failed to load gift shop' }, status: 500 };
   } finally {
     conn.release();
   }

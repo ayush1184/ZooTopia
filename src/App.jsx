@@ -14,6 +14,8 @@ import EventsPage from './pages/EventsPage'
 import EventDetailPage from './pages/EventDetailPage'
 import TicketsPage from './pages/TicketsPage'
 import TicketDetailPage from './pages/TicketDetailPage'
+import GiftShopPage from './pages/GiftShopPage'
+import GiftShopDetailPage from './pages/GiftShopDetailPage'
 
 function App() {
   return (
@@ -39,6 +41,8 @@ function App() {
           <Route path="/events/:event_id" element={<EventDetailPage />} />
           <Route path="/tickets" element={<TicketsPage />} />
           <Route path="/tickets/:id" element={<TicketDetailPage />} />
+          <Route path="/giftshops" element={<GiftShopPage />} />
+          <Route path="/giftshops/:id" element={<GiftShopDetailPage />} />
           <Route path="/enclosures" element={<EnclosuresPage />} />
           <Route path="/enclosures/:id" element={<EnclosureDetailPage />} />
           <Route path="/enclosure" element={<EnclosuresPage />} />
