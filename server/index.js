@@ -83,8 +83,20 @@ function readBody(req) {
   });
 }
 
+const CORS_ORIGIN = process.env.CORS_ORIGIN || 'https://zoo.ayushkrsingh.work';
+
+const SECURITY_HEADERS = {
+  'Access-Control-Allow-Origin': CORS_ORIGIN,
+  'Access-Control-Allow-Credentials': 'true',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type',
+  'X-Content-Type-Options': 'nosniff',
+  'X-Frame-Options': 'DENY',
+  'Referrer-Policy': 'strict-origin-when-cross-origin',
+};
+
 function jsonResponse(res, data, status = 200, extraHeaders = {}) {
-  const headers = { 'Content-Type': 'application/json', ...extraHeaders };
+  const headers = { 'Content-Type': 'application/json', ...SECURITY_HEADERS, ...extraHeaders };
   res.writeHead(status, headers);
   res.end(JSON.stringify(data));
 }
@@ -102,17 +114,37 @@ const RATE_LIMITS = {
   },
 };
 
+// Only trust forwarded-IP headers when the TCP connection comes from a known
+// local proxy (Cloudflare Tunnel or a local reverse proxy on the same machine).
+const TRUSTED_PROXY_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
+
 function getClientIp(req) {
-  const xf = req.headers['x-forwarded-for'];
-  if (typeof xf === 'string' && xf.trim()) {
-    return xf.split(',')[0].trim();
+  const remoteIp = (req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
+  if (TRUSTED_PROXY_IPS.has(remoteIp) || TRUSTED_PROXY_IPS.has(req.socket?.remoteAddress)) {
+    const cf = req.headers['cf-connecting-ip'];
+    if (typeof cf === 'string' && cf.trim()) return cf.trim();
+    const xf = req.headers['x-forwarded-for'];
+    if (typeof xf === 'string' && xf.trim()) return xf.split(',')[0].trim();
   }
-  const cf = req.headers['cf-connecting-ip'];
-  if (typeof cf === 'string' && cf.trim()) {
-    return cf.trim();
+  return remoteIp || 'unknown';
+}
+
+// Per-account brute-force tracking (independent of IP).
+const accountLoginAttempts = new Map();
+const ACCOUNT_MAX_ATTEMPTS = 10;
+const ACCOUNT_WINDOW_MS = 15 * 60 * 1000;
+
+function checkAccountRateLimit(username) {
+  if (!isProduction) return true;
+  const now = Date.now();
+  const entry = accountLoginAttempts.get(username);
+  if (!entry || now > entry.resetAt) {
+    accountLoginAttempts.set(username, { count: 1, resetAt: now + ACCOUNT_WINDOW_MS });
+    return true;
   }
-  const ip = req.socket?.remoteAddress || 'unknown';
-  return ip.replace(/^::ffff:/, '');
+  if (entry.count >= ACCOUNT_MAX_ATTEMPTS) return false;
+  entry.count += 1;
+  return true;
 }
 
 function checkRateLimit({ ip, bucket, max, windowMs }) {
@@ -138,6 +170,13 @@ function checkRateLimit({ ip, bucket, max, windowMs }) {
 }
 
 const server = http.createServer(async (req, res) => {
+  // Handle CORS preflight for all routes
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, SECURITY_HEADERS);
+    res.end();
+    return;
+  }
+
   const url = new URL(req.url || '/', `http://${req.headers.host}`);
 
   const clientIp = getClientIp(req);
@@ -419,6 +458,10 @@ async function handleSignin(req) {
     };
   }
 
+  if (!checkAccountRateLimit(username.trim())) {
+    return { data: { error: 'Too many login attempts. Try again later.' }, status: 429 };
+  }
+
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
@@ -427,17 +470,17 @@ async function handleSignin(req) {
       [username.trim()],
     );
     if (rows.length === 0) {
-      return { data: { error: 'not_found', userType }, status: 404 };
+      return { data: { error: 'Invalid credentials.' }, status: 401 };
     }
 
     const user = rows[0];
     if (!user.is_active) {
-      return { data: { error: 'Account is inactive.' }, status: 403 };
+      return { data: { error: 'Invalid credentials.' }, status: 401 };
     }
 
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) {
-      return { data: { error: 'Invalid username or password.' }, status: 401 };
+      return { data: { error: 'Invalid credentials.' }, status: 401 };
     }
 
     const isCustomer = user.customer_id != null;
@@ -445,10 +488,7 @@ async function handleSignin(req) {
 
     if (userType === 'customer') {
       if (!isCustomer) {
-        return {
-          data: { error: 'not_found', userType: 'customer' },
-          status: 404,
-        };
+        return { data: { error: 'Invalid credentials.' }, status: 401 };
       }
       const sid = createSession({
         user_account_id: user.user_account_id,
@@ -481,10 +521,7 @@ async function handleSignin(req) {
 
     if (userType === 'worker') {
       if (!isWorker) {
-        return {
-          data: { error: 'not_found', userType: 'worker' },
-          status: 404,
-        };
+        return { data: { error: 'Invalid credentials.' }, status: 401 };
       }
       const sid = createSession({
         user_account_id: user.user_account_id,

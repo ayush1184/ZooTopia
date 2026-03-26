@@ -6,6 +6,8 @@ dist/
 
 # Local
 .env
+.env.production
+.env.example
 .env.local
 *.log
 .DS_Store
@@ -20,3 +22,7 @@ dist/
 
 .cursor/
 *.yml
+
+Claude.md
+Security.md
+vercel.json
