@@ -979,6 +979,7 @@ async function handleAdmin(req, url) {
 
   const path = url.pathname;
   const method = req.method;
+  const reportIdMatch = path.match(/^\/api\/admin\/reports\/([a-z0-9_-]+)$/);
   const animalsIdMatch = path.match(/^\/api\/admin\/animals\/(\d+)$/);
   const speciesIdMatch = path.match(/^\/api\/admin\/species\/(\d+)$/);
   const enclosuresIdMatch = path.match(/^\/api\/admin\/enclosures\/(\d+)$/);
@@ -988,6 +989,11 @@ async function handleAdmin(req, url) {
   const giftShopIdMatch = path.match(/^\/api\/admin\/gift-shops\/(\d+)$/);
   const foodStandIdMatch = path.match(/^\/api\/admin\/food-stands\/(\d+)$/);
   const workersIdMatch = path.match(/^\/api\/admin\/workers\/(\d+)$/);
+
+  if (path === '/api/admin/reports' && method === 'GET')
+    return await adminListReports();
+  if (reportIdMatch && method === 'GET')
+    return await adminGetReport(reportIdMatch[1]);
 
   if (path === '/api/admin/species' && method === 'GET')
     return await adminListSpecies();
@@ -1045,6 +1051,54 @@ async function handleAdmin(req, url) {
     return await adminDeleteWorker(Number(workersIdMatch[1]));
 
   return { data: { error: 'Not found' }, status: 404 };
+}
+
+const ADMIN_REPORTS = [
+  {
+    id: 'animal_health_summary',
+    label: 'Animal health summary',
+    description: 'Latest vet visit + total vet spend per animal.',
+    view: 'v_animal_health_summary',
+  },
+  {
+    id: 'revenue_breakdown_by_venue',
+    label: 'Revenue breakdown by venue',
+    description: 'Total revenue per venue + top product by quantity sold.',
+    view: 'v_revenue_breakdown_by_venue',
+  },
+  {
+    id: 'worker_workload',
+    label: 'Worker workload',
+    description: 'Counts of feeding schedules, vet records, and events per worker.',
+    view: 'v_worker_workload',
+  },
+];
+
+async function adminListReports() {
+  return {
+    data: ADMIN_REPORTS.map(({ id, label, description }) => ({ id, label, description })),
+    status: 200,
+  };
+}
+
+async function adminGetReport(reportId) {
+  const def = ADMIN_REPORTS.find((r) => r.id === reportId);
+  if (!def) return { data: { error: 'Unknown report' }, status: 404 };
+
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(`SELECT * FROM ${def.view} LIMIT 500`);
+    const columns =
+      Array.isArray(rows) && rows.length > 0 && rows[0] && typeof rows[0] === 'object'
+        ? Object.keys(rows[0])
+        : [];
+    return { data: { report: { id: def.id, label: def.label }, columns, rows }, status: 200 };
+  } catch (err) {
+    console.error('adminGetReport:', err);
+    return { data: { error: 'Failed to load report' }, status: 500 };
+  } finally {
+    conn.release();
+  }
 }
 
 function isFkConstraintError(err) {

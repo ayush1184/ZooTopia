@@ -1,5 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
-import { X, Plus, Trash2, ChevronDown } from 'lucide-react'
+import { X, Plus, Trash2, ChevronDown, BarChart3 } from 'lucide-react'
 
 const api = (path, options = {}) =>
   fetch(path, { ...options, credentials: 'include' })
@@ -132,6 +132,76 @@ function Select({ label, name, required, options, valueKey = 'id', labelKey = 'n
   )
 }
 
+function ReportModal({ isOpen, onClose, title, loading, error, columns, rows }) {
+  if (!isOpen) return null
+
+  return (
+    <div
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4"
+      aria-modal="true"
+      role="dialog"
+      aria-labelledby="admin-report-title"
+    >
+      <div
+        className="absolute inset-0 bg-black/50"
+        onClick={onClose}
+        aria-hidden="true"
+      />
+      <div className="relative w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-lg bg-card shadow-xl border border-border p-6">
+        <div className="flex items-center justify-between mb-4">
+          <h2 id="admin-report-title" className="font-heading text-xl font-bold text-foreground">
+            {title}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            className="p-2 rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            aria-label="Close"
+          >
+            <X size={20} />
+          </button>
+        </div>
+
+        {loading ? (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground">
+            <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
+            Loading report…
+          </div>
+        ) : error ? (
+          <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
+        ) : !rows || rows.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No rows returned.</p>
+        ) : (
+          <div className="overflow-x-auto border border-border rounded-sm">
+            <table className="min-w-full text-sm">
+              <thead className="bg-muted/40">
+                <tr>
+                  {columns.map((c) => (
+                    <th key={c} className="text-left px-3 py-2 font-semibold text-foreground whitespace-nowrap">
+                      {c}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, idx) => (
+                  <tr key={idx} className="border-t border-border">
+                    {columns.map((c) => (
+                      <td key={c} className="px-3 py-2 text-foreground/90 whitespace-nowrap">
+                        {r?.[c] == null ? '—' : String(r[c])}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
 const ADMIN_ADD_ACTIONS = [
   { id: 'worker', label: 'Add Worker' },
   { id: 'species', label: 'Add Species' },
@@ -170,6 +240,14 @@ export default function AdminSection({ showTitle = true }) {
   const [addDropdownOpen, setAddDropdownOpen] = useState(false)
   const [removeDropdownOpen, setRemoveDropdownOpen] = useState(false)
   const [msg, setMsg] = useState(null)
+  const [reports, setReports] = useState([])
+  const [reportsLoading, setReportsLoading] = useState(false)
+  const [reportsError, setReportsError] = useState(null)
+  const [openReportId, setOpenReportId] = useState(null)
+  const [reportLoading, setReportLoading] = useState(false)
+  const [reportError, setReportError] = useState(null)
+  const [reportColumns, setReportColumns] = useState([])
+  const [reportRows, setReportRows] = useState([])
   const dropdownRef = useRef(null)
   const loadingRef = useRef({
     species: false,
@@ -195,6 +273,57 @@ export default function AdminSection({ showTitle = true }) {
       return () => document.removeEventListener('click', handleClickOutside)
     }
   }, [addDropdownOpen, removeDropdownOpen])
+
+  useEffect(() => {
+    let cancelled = false
+    async function loadReports() {
+      setReportsLoading(true)
+      setReportsError(null)
+      try {
+        const res = await api('/api/admin/reports')
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+        if (!cancelled) setReports(Array.isArray(data) ? data : [])
+      } catch (e) {
+        if (!cancelled) {
+          setReports([])
+          setReportsError(`Could not load reports. ${e?.message || ''}`.trim())
+        }
+      } finally {
+        if (!cancelled) setReportsLoading(false)
+      }
+    }
+    loadReports()
+    return () => { cancelled = true }
+  }, [])
+
+  useEffect(() => {
+    if (!openReportId) return
+    let cancelled = false
+    async function loadReport() {
+      setReportLoading(true)
+      setReportError(null)
+      setReportColumns([])
+      setReportRows([])
+      try {
+        const res = await api(`/api/admin/reports/${openReportId}`)
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+        const cols = Array.isArray(data?.columns) ? data.columns : []
+        const rows = Array.isArray(data?.rows) ? data.rows : []
+        if (!cancelled) {
+          setReportColumns(cols)
+          setReportRows(rows)
+        }
+      } catch (e) {
+        if (!cancelled) setReportError(`Could not load report. ${e?.message || ''}`.trim())
+      } finally {
+        if (!cancelled) setReportLoading(false)
+      }
+    }
+    loadReport()
+    return () => { cancelled = true }
+  }, [openReportId])
 
   async function loadSpecies({ force = false } = {}) {
     if (loadingRef.current.species) return
@@ -496,7 +625,60 @@ export default function AdminSection({ showTitle = true }) {
             )}
           </div>
         </div>
+
+        <div className="mt-5 bg-card border border-border rounded-lg p-4">
+          <div className="flex items-start justify-between gap-4">
+            <div>
+              <h3 className="font-heading text-base font-semibold text-foreground flex items-center gap-2">
+                <BarChart3 size={18} aria-hidden />
+                Reports
+              </h3>
+              <p className="text-sm text-muted-foreground mt-1">
+                View built-in database reports.
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-3">
+            {reportsLoading ? (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
+                Loading report options…
+              </div>
+            ) : reportsError ? (
+              <p className="text-sm text-red-600 dark:text-red-400">{reportsError}</p>
+            ) : reports.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No reports available.</p>
+            ) : (
+              <div className="grid sm:grid-cols-2 gap-3">
+                {reports.map((r) => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setOpenReportId(r.id)}
+                    className="text-left p-3 rounded-sm border border-border bg-background hover:bg-muted transition-colors"
+                  >
+                    <p className="font-heading text-sm font-semibold text-foreground">{r.label}</p>
+                    {r.description && (
+                      <p className="text-xs text-muted-foreground mt-1">{r.description}</p>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       </div>
+
+      <ReportModal
+        isOpen={Boolean(openReportId)}
+        onClose={() => setOpenReportId(null)}
+        title={reports.find((r) => r.id === openReportId)?.label || 'Report'}
+        loading={reportLoading}
+        error={reportError}
+        columns={reportColumns}
+        rows={reportRows}
+      />
 
       <AddModal
         isOpen={openModal === 'species'}
