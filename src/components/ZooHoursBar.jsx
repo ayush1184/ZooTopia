@@ -14,8 +14,8 @@ export default function ZooHoursBar() {
         <div className="flex items-center gap-3">
           <MapPin size={20} aria-hidden />
           <div>
-            <span className="text-sm font-medium">Houston Zoo</span>
-            <p className="text-primary-foreground/80 text-sm">6200 Hermann Park Dr, Houston, TX</p>
+            <span className="text-sm font-medium">Houston ZooTopia</span>
+            <p className="text-primary-foreground/80 text-sm">6222 Hermann Park Dr, Houston, TX</p>
           </div>
         </div>
       </div>

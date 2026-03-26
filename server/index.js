@@ -7,6 +7,23 @@ import bcrypt from 'bcrypt';
 const port = Number(process.env.API_PORT) || 3001;
 const SESSION_COOKIE_NAME = 'sid';
 const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
+const isProduction = process.env.NODE_ENV === 'production';
+
+// Admin UI triggers many GETs; counting them in the same bucket as writes caused 429s during normal use.
+// When enabled, only POST/PUT/PATCH/DELETE are limited; GETs (dropdown data) are excluded.
+// Opt-in: RATE_LIMIT_ADMIN_ENABLED=true (and optional RATE_LIMIT_ADMIN_MAX). Force off: RATE_LIMIT_ADMIN_DISABLED=true
+const adminRateLimitExplicitlyOff =
+  process.env.RATE_LIMIT_ADMIN_DISABLED === 'true' ||
+  process.env.RATE_LIMIT_ADMIN_DISABLED === '1';
+const adminRateLimitExplicitlyOn =
+  process.env.RATE_LIMIT_ADMIN_ENABLED === 'true' ||
+  process.env.RATE_LIMIT_ADMIN_ENABLED === '1';
+const shouldRateLimitAdmin =
+  isProduction &&
+  adminRateLimitExplicitlyOn &&
+  !adminRateLimitExplicitlyOff;
+
+const ADMIN_RATE_LIMIT_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
 
 const sessions = new Map();
 
@@ -23,7 +40,8 @@ function parseCookies(req) {
 
 function createSession(payload) {
   const sid = crypto.randomBytes(16).toString('hex');
-  sessions.set(sid, { ...payload, createdAt: Date.now() });
+  const now = Date.now();
+  sessions.set(sid, { ...payload, createdAt: now, expiresAt: now + SESSION_MAX_AGE_SEC * 1000 });
   return sid;
 }
 // When MySQL runs in Docker, connections from the host appear as 192.168.65.1.
@@ -71,8 +89,114 @@ function jsonResponse(res, data, status = 200, extraHeaders = {}) {
   res.end(JSON.stringify(data));
 }
 
+// Very small in-memory rate limiter for class-project security hardening.
+// Buckets are per-IP, per-endpoint group.
+const rateLimits = new Map();
+const adminMaxFromEnv = Number(process.env.RATE_LIMIT_ADMIN_MAX);
+const RATE_LIMITS = {
+  signin: { max: 10, windowMs: 15 * 60 * 1000 }, // 10 / 15 min
+  signup: { max: 5, windowMs: 15 * 60 * 1000 }, // 5 / 15 min
+  admin: {
+    max: Number.isFinite(adminMaxFromEnv) && adminMaxFromEnv > 0 ? adminMaxFromEnv : 30,
+    windowMs: 60 * 60 * 1000,
+  },
+};
+
+function getClientIp(req) {
+  const xf = req.headers['x-forwarded-for'];
+  if (typeof xf === 'string' && xf.trim()) {
+    return xf.split(',')[0].trim();
+  }
+  const cf = req.headers['cf-connecting-ip'];
+  if (typeof cf === 'string' && cf.trim()) {
+    return cf.trim();
+  }
+  const ip = req.socket?.remoteAddress || 'unknown';
+  return ip.replace(/^::ffff:/, '');
+}
+
+function checkRateLimit({ ip, bucket, max, windowMs }) {
+  // In development, React StrictMode + HMR can easily double-call effects and
+  // trip our tiny in-memory limiter, especially for admin pages that load many endpoints.
+  if (!isProduction) return { allowed: true };
+
+  const now = Date.now();
+  const key = `${ip}:${bucket}`;
+  const existing = rateLimits.get(key);
+  if (!existing || now >= existing.resetAt) {
+    rateLimits.set(key, { count: 1, resetAt: now + windowMs });
+    return { allowed: true };
+  }
+
+  if (existing.count >= max) {
+    const retryAfterSec = Math.max(1, Math.ceil((existing.resetAt - now) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+
+  existing.count += 1;
+  return { allowed: true };
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${req.headers.host}`);
+
+  const clientIp = getClientIp(req);
+  if (req.method === 'POST' && url.pathname === '/api/signin') {
+    const rl = checkRateLimit({
+      ip: clientIp,
+      bucket: 'signin',
+      max: RATE_LIMITS.signin.max,
+      windowMs: RATE_LIMITS.signin.windowMs,
+    });
+    if (!rl.allowed) {
+      jsonResponse(
+        res,
+        { error: 'Too many requests' },
+        429,
+        rl.retryAfterSec ? { 'Retry-After': String(rl.retryAfterSec) } : {},
+      );
+      return;
+    }
+  }
+  if (req.method === 'POST' && url.pathname === '/api/signup') {
+    const rl = checkRateLimit({
+      ip: clientIp,
+      bucket: 'signup',
+      max: RATE_LIMITS.signup.max,
+      windowMs: RATE_LIMITS.signup.windowMs,
+    });
+    if (!rl.allowed) {
+      jsonResponse(
+        res,
+        { error: 'Too many requests' },
+        429,
+        rl.retryAfterSec ? { 'Retry-After': String(rl.retryAfterSec) } : {},
+      );
+      return;
+    }
+  }
+  if (
+    url.pathname.startsWith('/api/admin/') &&
+    shouldRateLimitAdmin &&
+    ADMIN_RATE_LIMIT_METHODS.has(req.method)
+  ) {
+    const rl = checkRateLimit({
+      ip: clientIp,
+      bucket: 'admin',
+      max: RATE_LIMITS.admin.max,
+      windowMs: RATE_LIMITS.admin.windowMs,
+    });
+    if (!rl.allowed) {
+      jsonResponse(
+        res,
+        { error: 'Too many requests' },
+        429,
+        rl.retryAfterSec ? { 'Retry-After': String(rl.retryAfterSec) } : {},
+      );
+      return;
+    }
+  }
+
   if (url.pathname === '/api/signup' && req.method === 'POST') {
     const response = await handleSignup(req);
     jsonResponse(res, response.data, response.status, response.headers || {});
@@ -109,9 +233,45 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
+  const enclosureIdMatch = url.pathname.match(/^\/api\/enclosures\/(\d+)$/);
+  if (enclosureIdMatch && req.method === 'GET') {
+    const response = await getEnclosure(Number(enclosureIdMatch[1]));
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/gift-shops' && req.method === 'GET') {
+    const response = await listGiftShops();
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/membership' && req.method === 'GET') {
+    const response = await listCustomerMembership(req);
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/transactions' && req.method === 'GET') {
+    const response = await listCustomerTransactions(req);
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/worker-transactions' && req.method === 'GET') {
+    const response = await listWorkerTransactions(req);
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/food-stands' && req.method === 'GET') {
+    const response = await listFoodStands();
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
   if (url.pathname.startsWith('/api/admin/')) {
-    const response = await handleAdmin(req, url);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    try {
+      const response = await handleAdmin(req, url);
+      jsonResponse(res, response.data, response.status, response.headers || {});
+    } catch (err) {
+      console.error('admin route:', err);
+      jsonResponse(res, { error: 'Request failed' }, 500);
+    }
     return;
   }
   jsonResponse(res, { error: 'Not found' }, 404);
@@ -295,14 +455,23 @@ async function handleSignin(req) {
         customer_id: user.customer_id,
         worker_id: null,
         username: username.trim(),
-        role: user.role,
+        role: String(user.role ?? '').trim().toLowerCase(),
       });
-      const cookie = `${SESSION_COOKIE_NAME}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SEC}`;
+      const cookieParts = [
+        `${SESSION_COOKIE_NAME}=${sid}`,
+        'Path=/',
+        'HttpOnly',
+        'SameSite=Lax',
+        isProduction ? 'Secure' : null,
+        `Max-Age=${SESSION_MAX_AGE_SEC}`,
+      ].filter(Boolean);
+      const cookie = cookieParts.join('; ');
+      const normRole = String(user.role ?? '').trim().toLowerCase();
       return {
         data: {
           success: true,
           username: username.trim(),
-          role: user.role,
+          role: normRole,
           customer_id: user.customer_id,
         },
         status: 200,
@@ -322,14 +491,23 @@ async function handleSignin(req) {
         customer_id: null,
         worker_id: user.worker_id,
         username: username.trim(),
-        role: user.role,
+        role: String(user.role ?? '').trim().toLowerCase(),
       });
-      const cookie = `${SESSION_COOKIE_NAME}=${sid}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_MAX_AGE_SEC}`;
+      const cookieParts = [
+        `${SESSION_COOKIE_NAME}=${sid}`,
+        'Path=/',
+        'HttpOnly',
+        'SameSite=Lax',
+        isProduction ? 'Secure' : null,
+        `Max-Age=${SESSION_MAX_AGE_SEC}`,
+      ].filter(Boolean);
+      const cookie = cookieParts.join('; ');
+      const normRole = String(user.role ?? '').trim().toLowerCase();
       return {
         data: {
           success: true,
           username: username.trim(),
-          role: user.role,
+          role: normRole,
           worker_id: user.worker_id,
         },
         status: 200,
@@ -348,12 +526,7 @@ async function handleSignin(req) {
 }
 
 async function handleMe(req) {
-  const cookies = parseCookies(req);
-  const sid = cookies[SESSION_COOKIE_NAME];
-  if (!sid) {
-    return { data: { error: 'Unauthorized' }, status: 401 };
-  }
-  const session = sessions.get(sid);
+  const session = getSession(req);
   if (!session) {
     return { data: { error: 'Unauthorized' }, status: 401 };
   }
@@ -425,7 +598,15 @@ async function handleSignout(req) {
   if (sid) {
     sessions.delete(sid);
   }
-  const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
+  const cookieParts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'HttpOnly',
+    'SameSite=Lax',
+    isProduction ? 'Secure' : null,
+    'Max-Age=0',
+  ].filter(Boolean);
+  const clearCookie = cookieParts.join('; ');
   return {
     data: { success: true },
     status: 200,
@@ -437,15 +618,39 @@ function getSession(req) {
   const cookies = parseCookies(req);
   const sid = cookies[SESSION_COOKIE_NAME];
   if (!sid) return null;
-  return sessions.get(sid) || null;
+  const session = sessions.get(sid) || null;
+  if (!session) return null;
+  if (session.expiresAt && Date.now() > session.expiresAt) {
+    sessions.delete(sid);
+    return null;
+  }
+  return session;
 }
 
-function requireAdmin(req) {
+async function requireAdmin(req) {
   const session = getSession(req);
-  if (!session || session.role !== 'admin') {
-    return { data: { error: 'Forbidden' }, status: 403 };
+  if (!session?.user_account_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
   }
-  return null;
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT role FROM UserAccount WHERE user_account_id = ? AND is_active = 1`,
+      [session.user_account_id],
+    );
+    if (rows.length === 0) {
+      return { data: { error: 'Unauthorized' }, status: 401 };
+    }
+    const role = String(rows[0].role ?? '')
+      .trim()
+      .toLowerCase();
+    if (role !== 'admin') {
+      return { data: { error: 'Forbidden' }, status: 403 };
+    }
+    return null;
+  } finally {
+    conn.release();
+  }
 }
 
 async function listAnimals() {
@@ -511,29 +716,646 @@ async function listEnclosures() {
   }
 }
 
+async function listGiftShops() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT gift_shop_id, name, location, opening_time, closing_time
+       FROM GiftShop
+       ORDER BY name`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listGiftShops:', err);
+    return { data: { error: 'Failed to list gift shops' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listFoodStands() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT food_stand_id, name, location, opening_time, closing_time
+       FROM FoodStand
+       ORDER BY name`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listFoodStands:', err);
+    return { data: { error: 'Failed to list food stands' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listCustomerMembership(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT membership_id, age, price, membership_tier, start_date, benefits
+       FROM CustomerMembership
+       WHERE customer_id = ?
+       ORDER BY start_date DESC`,
+      [session.customer_id],
+    );
+
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listCustomerMembership:', err);
+    return { data: { error: 'Failed to load membership' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listCustomerTransactions(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [txRows] = await conn.execute(
+      `SELECT
+          t.transaction_id,
+          t.transaction_time,
+          t.total_amount,
+          t.gift_shop_id,
+          gs.name AS gift_shop_name,
+          t.food_stand_id,
+          fs.name AS food_stand_name
+       FROM \`Transaction\` t
+       LEFT JOIN GiftShop gs ON t.gift_shop_id = gs.gift_shop_id
+       LEFT JOIN FoodStand fs ON t.food_stand_id = fs.food_stand_id
+       WHERE t.customer_id = ?
+       ORDER BY t.transaction_time DESC`,
+      [session.customer_id],
+    );
+
+    if (!Array.isArray(txRows) || txRows.length === 0) {
+      return { data: [], status: 200 };
+    }
+
+    const txIds = txRows.map((t) => t.transaction_id);
+    const placeholders = txIds.map(() => '?').join(',');
+
+    const [itemRows] = await conn.execute(
+      `SELECT
+          ti.transaction_id,
+          p.name AS product_name,
+          ti.quantity,
+          ti.product_price
+       FROM TransactionItem ti
+       JOIN Product p ON ti.product_id = p.product_id
+       WHERE ti.transaction_id IN (${placeholders})
+       ORDER BY ti.transaction_item_id ASC`,
+      txIds,
+    );
+
+    const itemsByTx = new Map();
+    for (const it of itemRows || []) {
+      if (!itemsByTx.has(it.transaction_id)) itemsByTx.set(it.transaction_id, []);
+      itemsByTx.get(it.transaction_id).push({
+        product_name: it.product_name,
+        quantity: it.quantity,
+        product_price: it.product_price,
+      });
+    }
+
+    const txWithItems = txRows.map((t) => ({
+      transaction_id: t.transaction_id,
+      transaction_time: t.transaction_time ? String(t.transaction_time) : null,
+      total_amount: t.total_amount,
+      gift_shop_name: t.gift_shop_name ?? null,
+      food_stand_name: t.food_stand_name ?? null,
+      items: itemsByTx.get(t.transaction_id) || [],
+    }));
+
+    return { data: txWithItems, status: 200 };
+  } catch (err) {
+    console.error('listCustomerTransactions:', err);
+    return { data: { error: 'Failed to load transactions' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listWorkerTransactions(req) {
+  const session = getSession(req);
+  if (!session?.worker_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [txRows] = await conn.execute(
+      `SELECT
+          t.transaction_id,
+          t.transaction_time,
+          t.total_amount,
+          c.customer_id,
+          CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
+          t.gift_shop_id,
+          gs.name AS gift_shop_name,
+          t.food_stand_id,
+          fs.name AS food_stand_name
+       FROM \`Transaction\` t
+       JOIN Customer c ON t.customer_id = c.customer_id
+       LEFT JOIN GiftShop gs ON t.gift_shop_id = gs.gift_shop_id
+       LEFT JOIN FoodStand fs ON t.food_stand_id = fs.food_stand_id
+       WHERE t.worker_id = ?
+       ORDER BY t.transaction_time DESC`,
+      [session.worker_id],
+    );
+
+    if (!Array.isArray(txRows) || txRows.length === 0) {
+      return { data: [], status: 200 };
+    }
+
+    const txIds = txRows.map((t) => t.transaction_id);
+    const placeholders = txIds.map(() => '?').join(',');
+
+    const [itemRows] = await conn.execute(
+      `SELECT
+          ti.transaction_id,
+          p.name AS product_name,
+          ti.quantity,
+          ti.product_price
+       FROM TransactionItem ti
+       JOIN Product p ON ti.product_id = p.product_id
+       WHERE ti.transaction_id IN (${placeholders})
+       ORDER BY ti.transaction_item_id ASC`,
+      txIds,
+    );
+
+    const itemsByTx = new Map();
+    for (const it of itemRows || []) {
+      if (!itemsByTx.has(it.transaction_id)) itemsByTx.set(it.transaction_id, []);
+      itemsByTx.get(it.transaction_id).push({
+        product_name: it.product_name,
+        quantity: it.quantity,
+        product_price: it.product_price,
+      });
+    }
+
+    const txWithItems = txRows.map((t) => ({
+      transaction_id: t.transaction_id,
+      transaction_time: t.transaction_time ? String(t.transaction_time) : null,
+      total_amount: t.total_amount,
+      customer_id: t.customer_id,
+      customer_name: t.customer_name ?? null,
+      gift_shop_name: t.gift_shop_name ?? null,
+      food_stand_name: t.food_stand_name ?? null,
+      items: itemsByTx.get(t.transaction_id) || [],
+    }));
+
+    return { data: txWithItems, status: 200 };
+  } catch (err) {
+    console.error('listWorkerTransactions:', err);
+    return { data: { error: 'Failed to load worker transactions' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function getEnclosure(enclosureId) {
+  const conn = await pool.getConnection();
+  try {
+    const [enclosureRows] = await conn.execute(
+      `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost
+       FROM Enclosure
+       WHERE enclosure_id = ?`,
+      [enclosureId],
+    );
+
+    if (enclosureRows.length === 0) {
+      return { data: { error: 'Enclosure not found' }, status: 404 };
+    }
+
+    const [animals] = await conn.execute(
+      `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
+              a.common_name AS species_name, a.scientific_name
+       FROM Animal a
+       WHERE a.enclosure_id = ?
+       ORDER BY a.common_name, a.name`,
+      [enclosureId],
+    );
+
+    const [events] = await conn.execute(
+      `SELECT event_id, name, description, event_datetime, duration_minutes
+       FROM Event
+       WHERE enclosure_id = ?
+       ORDER BY event_datetime`,
+      [enclosureId],
+    );
+
+    return {
+      data: {
+        enclosure: enclosureRows[0],
+        animals,
+        events,
+      },
+      status: 200,
+    };
+  } catch (err) {
+    console.error('getEnclosure:', err);
+    return { data: { error: 'Failed to load enclosure' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
 async function handleAdmin(req, url) {
-  const forbidden = requireAdmin(req);
+  const forbidden = await requireAdmin(req);
   if (forbidden) return forbidden;
 
   const path = url.pathname;
   const method = req.method;
+  const animalsIdMatch = path.match(/^\/api\/admin\/animals\/(\d+)$/);
+  const speciesIdMatch = path.match(/^\/api\/admin\/species\/(\d+)$/);
+  const enclosuresIdMatch = path.match(/^\/api\/admin\/enclosures\/(\d+)$/);
+  const eventsIdMatch = path.match(/^\/api\/admin\/events\/(\d+)$/);
+  const ticketTypeIdMatch = path.match(/^\/api\/admin\/ticket-types\/(\d+)$/);
+  const membershipTypeIdMatch = path.match(/^\/api\/admin\/membership-types\/(\d+)$/);
+  const giftShopIdMatch = path.match(/^\/api\/admin\/gift-shops\/(\d+)$/);
+  const foodStandIdMatch = path.match(/^\/api\/admin\/food-stands\/(\d+)$/);
+  const workersIdMatch = path.match(/^\/api\/admin\/workers\/(\d+)$/);
 
+  if (path === '/api/admin/species' && method === 'GET')
+    return await adminListSpecies();
+  if (path === '/api/admin/species' && method === 'POST')
+    return await adminCreateSpecies(req);
+  if (speciesIdMatch && method === 'DELETE')
+    return await adminDeleteSpecies(Number(speciesIdMatch[1]));
   if (path === '/api/admin/enclosures' && method === 'GET')
     return await adminListEnclosures();
   if (path === '/api/admin/enclosures' && method === 'POST')
     return await adminCreateEnclosure(req);
+  if (enclosuresIdMatch && method === 'DELETE')
+    return await adminDeleteEnclosure(Number(enclosuresIdMatch[1]));
+  if (path === '/api/admin/ticket-types' && method === 'POST')
+    return await adminCreateTicketType(req);
+  if (path === '/api/admin/ticket-types' && method === 'GET')
+    return await adminListTicketTypes();
+  if (ticketTypeIdMatch && method === 'DELETE')
+    return await adminDeleteTicketType(Number(ticketTypeIdMatch[1]));
+  if (path === '/api/admin/membership-types' && method === 'POST')
+    return await adminCreateMembershipType(req);
+  if (path === '/api/admin/membership-types' && method === 'GET')
+    return await adminListMembershipTypes();
+  if (membershipTypeIdMatch && method === 'DELETE')
+    return await adminDeleteMembershipType(Number(membershipTypeIdMatch[1]));
   if (path === '/api/admin/animals' && method === 'POST')
     return await adminCreateAnimal(req);
+  if (path === '/api/admin/animals' && method === 'GET')
+    return await adminListAnimals();
+  if (animalsIdMatch && method === 'DELETE')
+    return await adminDeleteAnimal(Number(animalsIdMatch[1]));
   if (path === '/api/admin/events' && method === 'POST')
     return await adminCreateEvent(req);
+  if (path === '/api/admin/events' && method === 'GET')
+    return await adminListEvents();
+  if (eventsIdMatch && method === 'DELETE')
+    return await adminDeleteEvent(Number(eventsIdMatch[1]));
   if (path === '/api/admin/gift-shops' && method === 'POST')
     return await adminCreateGiftShop(req);
+  if (path === '/api/admin/gift-shops' && method === 'GET')
+    return await adminListGiftShops();
+  if (giftShopIdMatch && method === 'DELETE')
+    return await adminDeleteGiftShop(Number(giftShopIdMatch[1]));
   if (path === '/api/admin/food-stands' && method === 'POST')
     return await adminCreateFoodStand(req);
+  if (path === '/api/admin/food-stands' && method === 'GET')
+    return await adminListFoodStands();
+  if (foodStandIdMatch && method === 'DELETE')
+    return await adminDeleteFoodStand(Number(foodStandIdMatch[1]));
   if (path === '/api/admin/workers' && method === 'POST')
     return await adminCreateWorker(req);
+  if (path === '/api/admin/workers' && method === 'GET')
+    return await adminListWorkers();
+  if (workersIdMatch && method === 'DELETE')
+    return await adminDeleteWorker(Number(workersIdMatch[1]));
 
   return { data: { error: 'Not found' }, status: 404 };
+}
+
+function isFkConstraintError(err) {
+  return err?.code === 'ER_ROW_IS_REFERENCED_2' || err?.code === 'ER_NO_REFERENCED_ROW_2';
+}
+
+async function adminDeleteSpecies(speciesId) {
+  if (!Number.isFinite(speciesId) || speciesId <= 0) {
+    return { data: { error: 'Invalid species id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [existing] = await conn.execute('SELECT species_id FROM species WHERE species_id = ?', [speciesId]);
+    if (!Array.isArray(existing) || existing.length === 0) {
+      return { data: { error: 'Species not found' }, status: 404 };
+    }
+    await conn.execute('DELETE FROM species WHERE species_id = ?', [speciesId]);
+    return { data: { success: true }, status: 200 };
+  } catch (err) {
+    console.error('adminDeleteSpecies:', err);
+    return { data: { error: 'Failed to delete species' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminDeleteEnclosure(enclosureId) {
+  if (!Number.isFinite(enclosureId) || enclosureId <= 0) {
+    return { data: { error: 'Invalid enclosure id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [existing] = await conn.execute('SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ?', [enclosureId]);
+    if (!Array.isArray(existing) || existing.length === 0) {
+      return { data: { error: 'Enclosure not found' }, status: 404 };
+    }
+    await conn.execute('DELETE FROM Enclosure WHERE enclosure_id = ?', [enclosureId]);
+    return { data: { success: true }, status: 200 };
+  } catch (err) {
+    if (isFkConstraintError(err)) {
+      return { data: { error: 'Cannot delete enclosure: it is referenced by animals/workers/events.' }, status: 409 };
+    }
+    console.error('adminDeleteEnclosure:', err);
+    return { data: { error: 'Failed to delete enclosure' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminListTicketTypes() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      'SELECT ticket_type_id, name, price, valid_days FROM ticket_type ORDER BY name',
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('adminListTicketTypes:', err);
+    return { data: { error: 'Failed to list ticket types' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminDeleteTicketType(ticketTypeId) {
+  if (!Number.isFinite(ticketTypeId) || ticketTypeId <= 0) {
+    return { data: { error: 'Invalid ticket type id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [existing] = await conn.execute('SELECT ticket_type_id FROM ticket_type WHERE ticket_type_id = ?', [ticketTypeId]);
+    if (!Array.isArray(existing) || existing.length === 0) {
+      return { data: { error: 'Ticket type not found' }, status: 404 };
+    }
+    await conn.execute('DELETE FROM ticket_type WHERE ticket_type_id = ?', [ticketTypeId]);
+    return { data: { success: true }, status: 200 };
+  } catch (err) {
+    console.error('adminDeleteTicketType:', err);
+    return { data: { error: 'Failed to delete ticket type' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminListMembershipTypes() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      'SELECT membership_type_id, name, price, duration_months FROM membership_type ORDER BY name',
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('adminListMembershipTypes:', err);
+    return { data: { error: 'Failed to list membership types' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminDeleteMembershipType(membershipTypeId) {
+  if (!Number.isFinite(membershipTypeId) || membershipTypeId <= 0) {
+    return { data: { error: 'Invalid membership type id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [existing] = await conn.execute('SELECT membership_type_id FROM membership_type WHERE membership_type_id = ?', [membershipTypeId]);
+    if (!Array.isArray(existing) || existing.length === 0) {
+      return { data: { error: 'Membership type not found' }, status: 404 };
+    }
+    await conn.execute('DELETE FROM membership_type WHERE membership_type_id = ?', [membershipTypeId]);
+    return { data: { success: true }, status: 200 };
+  } catch (err) {
+    console.error('adminDeleteMembershipType:', err);
+    return { data: { error: 'Failed to delete membership type' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminListEvents() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ev.event_id, ev.name, ev.event_datetime, ev.enclosure_id, e.name AS enclosure_name
+       FROM Event ev
+       JOIN Enclosure e ON e.enclosure_id = ev.enclosure_id
+       ORDER BY ev.event_datetime DESC, ev.event_id DESC`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('adminListEvents:', err);
+    return { data: { error: 'Failed to list events' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminDeleteEvent(eventId) {
+  if (!Number.isFinite(eventId) || eventId <= 0) {
+    return { data: { error: 'Invalid event id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [existing] = await conn.execute('SELECT event_id FROM Event WHERE event_id = ?', [eventId]);
+    if (!Array.isArray(existing) || existing.length === 0) {
+      return { data: { error: 'Event not found' }, status: 404 };
+    }
+    await conn.execute('DELETE FROM Event WHERE event_id = ?', [eventId]);
+    return { data: { success: true }, status: 200 };
+  } catch (err) {
+    console.error('adminDeleteEvent:', err);
+    return { data: { error: 'Failed to delete event' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminListGiftShops() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      'SELECT gift_shop_id, name, location FROM GiftShop ORDER BY name',
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('adminListGiftShops:', err);
+    return { data: { error: 'Failed to list gift shops' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminDeleteGiftShop(giftShopId) {
+  if (!Number.isFinite(giftShopId) || giftShopId <= 0) {
+    return { data: { error: 'Invalid gift shop id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [existing] = await conn.execute('SELECT gift_shop_id FROM GiftShop WHERE gift_shop_id = ?', [giftShopId]);
+    if (!Array.isArray(existing) || existing.length === 0) {
+      return { data: { error: 'Gift shop not found' }, status: 404 };
+    }
+    await conn.execute('DELETE FROM GiftShop WHERE gift_shop_id = ?', [giftShopId]);
+    return { data: { success: true }, status: 200 };
+  } catch (err) {
+    console.error('adminDeleteGiftShop:', err);
+    return { data: { error: 'Failed to delete gift shop' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminListFoodStands() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      'SELECT food_stand_id, name, location FROM FoodStand ORDER BY name',
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('adminListFoodStands:', err);
+    return { data: { error: 'Failed to list food stands' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminDeleteFoodStand(foodStandId) {
+  if (!Number.isFinite(foodStandId) || foodStandId <= 0) {
+    return { data: { error: 'Invalid food stand id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [existing] = await conn.execute('SELECT food_stand_id FROM FoodStand WHERE food_stand_id = ?', [foodStandId]);
+    if (!Array.isArray(existing) || existing.length === 0) {
+      return { data: { error: 'Food stand not found' }, status: 404 };
+    }
+    await conn.execute('DELETE FROM FoodStand WHERE food_stand_id = ?', [foodStandId]);
+    return { data: { success: true }, status: 200 };
+  } catch (err) {
+    console.error('adminDeleteFoodStand:', err);
+    return { data: { error: 'Failed to delete food stand' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminListWorkers() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT worker_id, first_name, last_name, role
+       FROM Worker
+       ORDER BY last_name, first_name`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('adminListWorkers:', err);
+    return { data: { error: 'Failed to list workers' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminDeleteWorker(workerId) {
+  if (!Number.isFinite(workerId) || workerId <= 0) {
+    return { data: { error: 'Invalid worker id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [existing] = await conn.execute('SELECT worker_id FROM Worker WHERE worker_id = ?', [workerId]);
+    if (!Array.isArray(existing) || existing.length === 0) {
+      return { data: { error: 'Worker not found' }, status: 404 };
+    }
+    // UserAccount has FK to Worker with ON DELETE SET NULL, so delete is allowed.
+    // Other tables may restrict deletion; report FK error clearly.
+    await conn.execute('DELETE FROM Worker WHERE worker_id = ?', [workerId]);
+    return { data: { success: true }, status: 200 };
+  } catch (err) {
+    if (isFkConstraintError(err)) {
+      return { data: { error: 'Cannot delete worker: it is referenced by other records (transactions/vet records/feeding schedules).' }, status: 409 };
+    }
+    console.error('adminDeleteWorker:', err);
+    return { data: { error: 'Failed to delete worker' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminListAnimals() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT a.animal_id, a.name, a.common_name, a.scientific_name, a.enclosure_id, e.name AS enclosure_name
+       FROM Animal a
+       JOIN Enclosure e ON e.enclosure_id = a.enclosure_id
+       ORDER BY a.name`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('adminListAnimals:', err);
+    return { data: { error: 'Failed to list animals' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function adminDeleteAnimal(animalId) {
+  if (!Number.isFinite(animalId) || animalId <= 0) {
+    return { data: { error: 'Invalid animal id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [existing] = await conn.execute(
+      'SELECT animal_id FROM Animal WHERE animal_id = ?',
+      [animalId],
+    );
+    if (!Array.isArray(existing) || existing.length === 0) {
+      return { data: { error: 'Animal not found' }, status: 404 };
+    }
+
+    // ON DELETE CASCADE from VetRecord/FeedingSchedule will clean dependent rows.
+    // The enclosure occupancy trigger runs on Animal DELETE.
+    await conn.execute('DELETE FROM Animal WHERE animal_id = ?', [animalId]);
+    return { data: { success: true }, status: 200 };
+  } catch (err) {
+    console.error('adminDeleteAnimal:', err);
+    return { data: { error: 'Failed to delete animal' }, status: 500 };
+  } finally {
+    conn.release();
+  }
 }
 
 async function adminListSpecies() {
@@ -543,6 +1365,12 @@ async function adminListSpecies() {
       'SELECT species_id, common_name, scientific_name FROM species ORDER BY common_name',
     );
     return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('adminListSpecies:', err);
+    return {
+      data: { error: 'Could not load species (check database / species table).' },
+      status: 500,
+    };
   } finally {
     conn.release();
   }
@@ -719,6 +1547,8 @@ async function adminCreateEvent(req) {
       status: 400,
     };
   }
+  let eventDt = String(event_datetime).trim().replace('T', ' ');
+  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(eventDt)) eventDt += ':00';
   const conn = await pool.getConnection();
   try {
     const [r] = await conn.execute(
@@ -728,7 +1558,7 @@ async function adminCreateEvent(req) {
         Number(enclosure_id),
         String(name).trim(),
         description != null ? String(description).trim() : null,
-        event_datetime || null,
+        eventDt,
         Number(duration_minutes),
       ],
     );

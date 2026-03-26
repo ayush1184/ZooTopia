@@ -6,16 +6,13 @@ A modern, responsive website for H-Town Zootopia built with React and Vite. This
 
 - **Responsive Design**: Fully responsive layout that works seamlessly across all devices
 - **Modern UI Components**: 
-  - Announcement bar
-  - Sticky header with navigation and CTAs
-  - Hero banner with carousel
-  - Zoo hours bar
-  - Experiences section
-  - Live camera feeds
-  - Explorer section
-  - Getting here section
-  - Promotional grid
-  - Footer with links and information
+  
+  - Responsive design using React and Tailwind CSS
+  - Animal browsing and detailed animal pages
+  - Admin panel for adding data (animals, enclosures, workers, etc.)
+  - User authentication (sign in / sign up)
+  -  MySQL database integration
+  - Automated triggers to maintain enclosure occupancy
 - **Custom Design System**: Zoo-themed color palette and typography
 - **Fast Development**: Built with Vite for lightning-fast hot module replacement
 
@@ -28,6 +25,9 @@ A modern, responsive website for H-Town Zootopia built with React and Vite. This
 
 ## 📋 Prerequisites
 
+- Node.Js
+- MySQL
+(Optional)
 - [Bun](https://bun.sh) (v1.1.0 or higher)
 
 ## 🚀 Getting Started
