@@ -37,6 +37,14 @@ const navLinks = [
     href: '/enclosures',
   },
   {
+    label: 'Food Stands',
+    href: '/foodstands',
+  },
+  {
+    label: 'Gift Shops',
+    href: '/giftshops',
+  },
+  {
     label: 'Experiences',
     href: '#experiences',
     children: [

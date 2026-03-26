@@ -16,6 +16,9 @@ import TicketsPage from './pages/TicketsPage'
 import TicketDetailPage from './pages/TicketDetailPage'
 import GiftShopPage from './pages/GiftShopPage'
 import GiftShopDetailPage from './pages/GiftShopDetailPage'
+import FoodStandPage from './pages/FoodStandPage'
+import TransactionsPage from './pages/TransactionsPage'
+import WorkerTransactionsPage from './pages/WorkerTransactionsPage'
 
 function App() {
   return (
@@ -46,6 +49,13 @@ function App() {
           <Route path="/enclosures" element={<EnclosuresPage />} />
           <Route path="/enclosures/:id" element={<EnclosureDetailPage />} />
           <Route path="/enclosure" element={<EnclosuresPage />} />
+          <Route path="/giftshop" element={<GiftShopPage />} />
+          <Route path="/foodstands" element={<FoodStandPage />} />
+          <Route path="/foodstand" element={<FoodStandPage />} />
+          <Route path="/transactions" element={<TransactionsPage />} />
+          <Route path="/transaction" element={<TransactionsPage />} />
+          <Route path="/worker-transactions" element={<WorkerTransactionsPage />} />
+          <Route path="/worker-transaction" element={<WorkerTransactionsPage />} />
         </Routes>
       </main>
       <Footer />

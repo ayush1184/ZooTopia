@@ -1,10 +1,10 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { X, Plus, ChevronDown } from 'lucide-react'
 
 const api = (path, options = {}) =>
   fetch(path, { ...options, credentials: 'include' })
 
-function AddModal({ isOpen, onClose, title, children, onSubmit }) {
+function AddModal({ isOpen, onClose, title, children, onSubmit, onSuccess }) {
   const [submitting, setSubmitting] = useState(false)
   const [message, setMessage] = useState(null)
 
@@ -32,6 +32,7 @@ function AddModal({ isOpen, onClose, title, children, onSubmit }) {
       } else {
         setMessage({ type: 'success', text: 'Saved successfully.' })
         e.target.reset()
+        onSuccess?.()
         setTimeout(() => {
           onClose()
         }, 800)
@@ -163,30 +164,49 @@ export default function AdminSection({ showTitle = true }) {
     }
   }, [dropdownOpen])
 
-  useEffect(() => {
-    let cancelled = false
-    async function load() {
-      try {
-        const [sRes, eRes] = await Promise.all([
-          api('/api/admin/species'),
-          api('/api/admin/enclosures'),
-        ])
-        if (cancelled) return
-        if (sRes.ok) {
-          const data = await sRes.json()
-          setSpecies(Array.isArray(data) ? data : [])
-        }
-        if (eRes.ok) {
-          const data = await eRes.json()
-          setEnclosures(Array.isArray(data) ? data : [])
-        }
-      } catch {
-        if (!cancelled) setMsg({ type: 'error', text: 'Failed to load options.' })
+  const reloadOptions = useCallback(async () => {
+    try {
+      const [sRes, eRes] = await Promise.all([
+        api('/api/admin/species'),
+        api('/api/admin/enclosures'),
+      ])
+      let errText = null
+      if (sRes.ok) {
+        const data = await sRes.json()
+        setSpecies(Array.isArray(data) ? data : [])
+      } else {
+        setSpecies([])
+        const err = await sRes.json().catch(() => ({}))
+        errText =
+          typeof err.error === 'string'
+            ? err.error
+            : `Could not load species (HTTP ${sRes.status}). Add species only works if the species table exists.`
       }
+      if (eRes.ok) {
+        const data = await eRes.json()
+        setEnclosures(Array.isArray(data) ? data : [])
+      } else {
+        setEnclosures([])
+        if (!errText) {
+          const err = await eRes.json().catch(() => ({}))
+          errText =
+            typeof err.error === 'string' ? err.error : `Could not load enclosures (HTTP ${eRes.status}).`
+        }
+      }
+      if (errText) setMsg({ type: 'error', text: errText })
+      else setMsg(null)
+    } catch {
+      setMsg({ type: 'error', text: 'Failed to load species or enclosures.' })
     }
-    load()
-    return () => { cancelled = true }
   }, [])
+
+  useEffect(() => {
+    reloadOptions()
+  }, [reloadOptions])
+
+  useEffect(() => {
+    if (openModal === 'animal') reloadOptions()
+  }, [openModal, reloadOptions])
 
   async function postForm(path, body) {
     const res = await api(path, {
@@ -248,6 +268,7 @@ export default function AdminSection({ showTitle = true }) {
         isOpen={openModal === 'species'}
         onClose={() => setOpenModal(null)}
         title="Add Species"
+        onSuccess={reloadOptions}
         onSubmit={async (e) => {
           const form = e.target
           return postForm('/api/admin/species', {
@@ -309,6 +330,11 @@ export default function AdminSection({ showTitle = true }) {
         }}
       >
         <Select label="Species" name="species_id" required options={species} valueKey="species_id" labelKey="common_name" />
+        {species.length === 0 && (
+          <p className="text-sm text-amber-700 dark:text-amber-400">
+            No species in the database yet. Use &quot;Add Species&quot; first, then open &quot;Add Animal&quot; again.
+          </p>
+        )}
         <Select label="Enclosure" name="enclosure_id" required options={enclosures} valueKey="enclosure_id" labelKey="name" />
         <Input label="Name" name="name" required />
         <Input label="Birth date" name="birth_date" type="date" />

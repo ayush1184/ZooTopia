@@ -222,6 +222,7 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
+<<<<<<< HEAD
   if (url.pathname === '/api/tickets' && req.method === 'GET') {
     const response = await listTickets();
     jsonResponse(res, response.data, response.status);
@@ -233,7 +234,12 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
-  if (url.pathname === '/api/giftshops' && req.method === 'GET') {
+
+  // Support both spellings to avoid breaking either side.
+  if (
+    (url.pathname === '/api/giftshops' || url.pathname === '/api/gift-shops') &&
+    req.method === 'GET'
+  ) {
     const response = await listGiftShops();
     jsonResponse(res, response.data, response.status);
     return;
@@ -241,6 +247,27 @@ const server = http.createServer(async (req, res) => {
   const giftShopsIdMatch = url.pathname.match(/^\/api\/giftshops\/(\d+)$/);
   if (giftShopsIdMatch && req.method === 'GET') {
     const response = await getGiftShop(Number(giftShopsIdMatch[1]));
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+
+  if (url.pathname === '/api/membership' && req.method === 'GET') {
+    const response = await listCustomerMembership(req);
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/transactions' && req.method === 'GET') {
+    const response = await listCustomerTransactions(req);
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/worker-transactions' && req.method === 'GET') {
+    const response = await listWorkerTransactions(req);
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/food-stands' && req.method === 'GET') {
+    const response = await listFoodStands();
     jsonResponse(res, response.data, response.status);
     return;
   }
@@ -807,6 +834,216 @@ async function listEnclosures() {
   } catch (err) {
     console.error('listEnclosures:', err);
     return { data: { error: 'Failed to list enclosures' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listGiftShops() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT gift_shop_id, name, location, opening_time, closing_time
+       FROM GiftShop
+       ORDER BY name`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listGiftShops:', err);
+    return { data: { error: 'Failed to list gift shops' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listFoodStands() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT food_stand_id, name, location, opening_time, closing_time
+       FROM FoodStand
+       ORDER BY name`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listFoodStands:', err);
+    return { data: { error: 'Failed to list food stands' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listCustomerMembership(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT membership_id, age, price, membership_tier, start_date, benefits
+       FROM CustomerMembership
+       WHERE customer_id = ?
+       ORDER BY start_date DESC`,
+      [session.customer_id],
+    );
+
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listCustomerMembership:', err);
+    return { data: { error: 'Failed to load membership' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listCustomerTransactions(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [txRows] = await conn.execute(
+      `SELECT
+          t.transaction_id,
+          t.transaction_time,
+          t.total_amount,
+          t.gift_shop_id,
+          gs.name AS gift_shop_name,
+          t.food_stand_id,
+          fs.name AS food_stand_name
+       FROM \`Transaction\` t
+       LEFT JOIN GiftShop gs ON t.gift_shop_id = gs.gift_shop_id
+       LEFT JOIN FoodStand fs ON t.food_stand_id = fs.food_stand_id
+       WHERE t.customer_id = ?
+       ORDER BY t.transaction_time DESC`,
+      [session.customer_id],
+    );
+
+    if (!Array.isArray(txRows) || txRows.length === 0) {
+      return { data: [], status: 200 };
+    }
+
+    const txIds = txRows.map((t) => t.transaction_id);
+    const placeholders = txIds.map(() => '?').join(',');
+
+    const [itemRows] = await conn.execute(
+      `SELECT
+          ti.transaction_id,
+          p.name AS product_name,
+          ti.quantity,
+          ti.product_price
+       FROM TransactionItem ti
+       JOIN Product p ON ti.product_id = p.product_id
+       WHERE ti.transaction_id IN (${placeholders})
+       ORDER BY ti.transaction_item_id ASC`,
+      txIds,
+    );
+
+    const itemsByTx = new Map();
+    for (const it of itemRows || []) {
+      if (!itemsByTx.has(it.transaction_id)) itemsByTx.set(it.transaction_id, []);
+      itemsByTx.get(it.transaction_id).push({
+        product_name: it.product_name,
+        quantity: it.quantity,
+        product_price: it.product_price,
+      });
+    }
+
+    const txWithItems = txRows.map((t) => ({
+      transaction_id: t.transaction_id,
+      transaction_time: t.transaction_time ? String(t.transaction_time) : null,
+      total_amount: t.total_amount,
+      gift_shop_name: t.gift_shop_name ?? null,
+      food_stand_name: t.food_stand_name ?? null,
+      items: itemsByTx.get(t.transaction_id) || [],
+    }));
+
+    return { data: txWithItems, status: 200 };
+  } catch (err) {
+    console.error('listCustomerTransactions:', err);
+    return { data: { error: 'Failed to load transactions' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listWorkerTransactions(req) {
+  const session = getSession(req);
+  if (!session?.worker_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [txRows] = await conn.execute(
+      `SELECT
+          t.transaction_id,
+          t.transaction_time,
+          t.total_amount,
+          c.customer_id,
+          CONCAT(c.first_name, ' ', c.last_name) AS customer_name,
+          t.gift_shop_id,
+          gs.name AS gift_shop_name,
+          t.food_stand_id,
+          fs.name AS food_stand_name
+       FROM \`Transaction\` t
+       JOIN Customer c ON t.customer_id = c.customer_id
+       LEFT JOIN GiftShop gs ON t.gift_shop_id = gs.gift_shop_id
+       LEFT JOIN FoodStand fs ON t.food_stand_id = fs.food_stand_id
+       WHERE t.worker_id = ?
+       ORDER BY t.transaction_time DESC`,
+      [session.worker_id],
+    );
+
+    if (!Array.isArray(txRows) || txRows.length === 0) {
+      return { data: [], status: 200 };
+    }
+
+    const txIds = txRows.map((t) => t.transaction_id);
+    const placeholders = txIds.map(() => '?').join(',');
+
+    const [itemRows] = await conn.execute(
+      `SELECT
+          ti.transaction_id,
+          p.name AS product_name,
+          ti.quantity,
+          ti.product_price
+       FROM TransactionItem ti
+       JOIN Product p ON ti.product_id = p.product_id
+       WHERE ti.transaction_id IN (${placeholders})
+       ORDER BY ti.transaction_item_id ASC`,
+      txIds,
+    );
+
+    const itemsByTx = new Map();
+    for (const it of itemRows || []) {
+      if (!itemsByTx.has(it.transaction_id)) itemsByTx.set(it.transaction_id, []);
+      itemsByTx.get(it.transaction_id).push({
+        product_name: it.product_name,
+        quantity: it.quantity,
+        product_price: it.product_price,
+      });
+    }
+
+    const txWithItems = txRows.map((t) => ({
+      transaction_id: t.transaction_id,
+      transaction_time: t.transaction_time ? String(t.transaction_time) : null,
+      total_amount: t.total_amount,
+      customer_id: t.customer_id,
+      customer_name: t.customer_name ?? null,
+      gift_shop_name: t.gift_shop_name ?? null,
+      food_stand_name: t.food_stand_name ?? null,
+      items: itemsByTx.get(t.transaction_id) || [],
+    }));
+
+    return { data: txWithItems, status: 200 };
+  } catch (err) {
+    console.error('listWorkerTransactions:', err);
+    return { data: { error: 'Failed to load worker transactions' }, status: 500 };
   } finally {
     conn.release();
   }

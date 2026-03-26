@@ -15,6 +15,12 @@ export default function SettingsPage() {
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
   const [unauthorized, setUnauthorized] = useState(false)
+  const [membership, setMembership] = useState([])
+  const [membershipLoading, setMembershipLoading] = useState(false)
+  const [membershipError, setMembershipError] = useState(null)
+  const [workerTransactions, setWorkerTransactions] = useState([])
+  const [workerTransactionsLoading, setWorkerTransactionsLoading] = useState(false)
+  const [workerTransactionsError, setWorkerTransactionsError] = useState(null)
 
   useEffect(() => {
     let cancelled = false
@@ -43,6 +49,79 @@ export default function SettingsPage() {
     fetchMe()
     return () => { cancelled = true }
   }, [])
+
+  useEffect(() => {
+    if (!profile || profile.type !== 'customer') return
+
+    let cancelled = false
+    async function fetchMembership() {
+      setMembershipLoading(true)
+      setMembershipError(null)
+      try {
+        const res = await fetch('/api/membership', { credentials: 'include' })
+        if (cancelled) return
+
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}))
+          setMembershipError(data.error || 'Failed to load membership')
+          setMembership([])
+          return
+        }
+
+        const data = await res.json()
+        setMembership(Array.isArray(data) ? data : [])
+      } catch {
+        if (!cancelled) {
+          setMembershipError('Unable to reach server.')
+          setMembership([])
+        }
+      } finally {
+        if (!cancelled) setMembershipLoading(false)
+      }
+    }
+
+    fetchMembership()
+    return () => {
+      cancelled = true
+    }
+  }, [profile])
+
+  useEffect(() => {
+    if (!profile || profile.type !== 'worker') return
+
+    let cancelled = false
+
+    async function fetchWorkerTransactions() {
+      setWorkerTransactionsLoading(true)
+      setWorkerTransactionsError(null)
+      try {
+        const res = await fetch('/api/worker-transactions', { credentials: 'include' })
+        if (cancelled) return
+
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}))
+          setWorkerTransactionsError(data.error || 'Failed to load transactions')
+          setWorkerTransactions([])
+          return
+        }
+
+        const data = await res.json()
+        setWorkerTransactions(Array.isArray(data) ? data : [])
+      } catch {
+        if (!cancelled) {
+          setWorkerTransactionsError('Unable to reach server.')
+          setWorkerTransactions([])
+        }
+      } finally {
+        if (!cancelled) setWorkerTransactionsLoading(false)
+      }
+    }
+
+    fetchWorkerTransactions()
+    return () => {
+      cancelled = true
+    }
+  }, [profile])
 
   if (loading) {
     return (
@@ -110,6 +189,93 @@ export default function SettingsPage() {
             )}
           </dl>
         </section>
+
+        {isCustomer && (
+          <section className="bg-card border border-border rounded-lg p-6 mt-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="font-heading text-lg font-semibold text-foreground mb-2">Membership</h2>
+                <p className="text-muted-foreground">Your current membership tier and benefits.</p>
+              </div>
+              <div className="shrink-0">
+                <Link
+                  to="/transactions"
+                  className="inline-flex items-center gap-2 text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
+                >
+                  View transactions
+                </Link>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              {membershipLoading ? (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
+                  Loading membership…
+                </div>
+              ) : membershipError ? (
+                <p className="text-sm text-muted-foreground">{membershipError}</p>
+              ) : membership.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No membership found.</p>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  {membership.slice(0, 2).map((m) => (
+                    <div key={m.membership_id} className="p-4 rounded-sm border border-border bg-background">
+                      <p className="font-heading font-semibold text-foreground">
+                        {m.membership_tier}
+                      </p>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        Start date: {m.start_date ? String(m.start_date) : '—'}
+                      </p>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        Price:{' '}
+                        {m.price != null ? `$${Number(m.price).toFixed(2)}` : '—'}
+                      </p>
+                      {m.benefits && (
+                        <p className="text-sm text-foreground/90 mt-2 whitespace-pre-wrap">
+                          {m.benefits}
+                        </p>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
+
+        {!isCustomer && profile.type === 'worker' && (
+          <section className="bg-card border border-border rounded-lg p-6 mt-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="font-heading text-lg font-semibold text-foreground mb-2">
+                  Your transactions
+                </h2>
+                <p className="text-muted-foreground">
+                  View purchases and checkout history you processed.
+                </p>
+              </div>
+
+              <div className="shrink-0">
+                {workerTransactionsLoading ? (
+                  <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                    <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
+                    Loading…
+                  </div>
+                ) : workerTransactionsError ? (
+                  <p className="text-sm text-muted-foreground">{workerTransactionsError}</p>
+                ) : workerTransactions.length > 0 ? (
+                  <Link
+                    to="/worker-transactions"
+                    className="inline-flex items-center gap-2 text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
+                  >
+                    View your transactions
+                  </Link>
+                ) : null}
+              </div>
+            </div>
+          </section>
+        )}
 
         <div className="mt-6">
           <Link
