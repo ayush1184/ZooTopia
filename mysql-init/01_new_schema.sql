@@ -57,6 +57,7 @@ DROP TABLE IF EXISTS worker;
 
 SET FOREIGN_KEY_CHECKS = 1;
 
+
 -- =========================
 -- Core location / animal tables
 -- =========================
@@ -309,27 +310,200 @@ CREATE TABLE UserAccount (
 -- Triggers
 -- =========================
 
+DROP TRIGGER IF EXISTS trg_animal_insert;
+DROP TRIGGER IF EXISTS trg_animal_delete;
+DROP TRIGGER IF EXISTS trg_animal_update_enclosure;
+-- Backwards-compat for older init scripts (pre-renaming)
 DROP TRIGGER IF EXISTS trg_after_animal_insert;
 DROP TRIGGER IF EXISTS trg_after_animal_delete;
 
+-- Increment on animal arrival
 DELIMITER $$
 
-CREATE TRIGGER trg_after_animal_insert
+CREATE TRIGGER trg_animal_insert
 AFTER INSERT ON Animal
 FOR EACH ROW
 BEGIN
-    UPDATE Enclosure
-    SET current_occupancy = current_occupancy + 1
-    WHERE enclosure_id = NEW.enclosure_id;
+  DECLARE v_enc_id INT;
+  SET v_enc_id = NEW.enclosure_id;
+
+  UPDATE Enclosure
+  SET    current_occupancy = current_occupancy + 1
+  WHERE  enclosure_id = v_enc_id;
 END$$
 
-CREATE TRIGGER trg_after_animal_delete
+-- Decrement on animal removal
+
+CREATE TRIGGER trg_animal_delete
 AFTER DELETE ON Animal
 FOR EACH ROW
 BEGIN
+  DECLARE v_enc_id INT;
+  SET v_enc_id = OLD.enclosure_id;
+
+  UPDATE Enclosure
+  SET    current_occupancy = GREATEST(current_occupancy - 1, 0)
+  WHERE  enclosure_id = v_enc_id;
+END$$
+
+
+-- Handle enclosure transfer (animal moves between enclosures)
+
+CREATE TRIGGER trg_animal_update_enclosure
+AFTER UPDATE ON Animal
+FOR EACH ROW
+BEGIN
+  DECLARE v_old_enc_id INT;
+  DECLARE v_new_enc_id INT;
+  SET v_old_enc_id = OLD.enclosure_id;
+  SET v_new_enc_id = NEW.enclosure_id;
+
+  IF v_old_enc_id <> v_new_enc_id THEN
     UPDATE Enclosure
-    SET current_occupancy = current_occupancy - 1
-    WHERE enclosure_id = OLD.enclosure_id;
+    SET    current_occupancy = GREATEST(current_occupancy - 1, 0)
+    WHERE  enclosure_id = v_old_enc_id;
+
+    UPDATE Enclosure
+    SET    current_occupancy = current_occupancy + 1
+    WHERE  enclosure_id = v_new_enc_id;
+  END IF;
 END$$
 
 DELIMITER ;
+
+
+-- =========================
+-- Reports (Views)
+-- =========================
+
+DROP VIEW IF EXISTS v_animal_health_summary;
+CREATE VIEW v_animal_health_summary AS
+SELECT
+  a.animal_id,
+  a.name AS animal_name,
+  e.name AS enclosure_name,
+  vr_latest.visit_date AS latest_visit_date,
+  vr_latest.diagnosis AS latest_diagnosis,
+  vr_latest.treatment AS latest_treatment,
+  COALESCE(total.total_vet_spend, 0) AS total_vet_spend
+FROM Animal a
+JOIN Enclosure e ON e.enclosure_id = a.enclosure_id
+LEFT JOIN (
+  SELECT
+    animal_id,
+    visit_date,
+    diagnosis,
+    treatment
+  FROM (
+    SELECT
+      vr.animal_id,
+      vr.visit_date,
+      vr.diagnosis,
+      vr.treatment,
+      ROW_NUMBER() OVER (
+        PARTITION BY vr.animal_id
+        ORDER BY vr.visit_date DESC, vr.vet_record_id DESC
+      ) AS rn
+    FROM VetRecord vr
+  ) ranked
+  WHERE rn = 1
+) vr_latest ON vr_latest.animal_id = a.animal_id
+LEFT JOIN (
+  SELECT animal_id, SUM(COALESCE(cost, 0)) AS total_vet_spend
+  FROM VetRecord
+  GROUP BY animal_id
+) total ON total.animal_id = a.animal_id;
+DROP VIEW IF EXISTS v_revenue_breakdown_by_venue;
+CREATE VIEW v_revenue_breakdown_by_venue AS
+WITH sales AS (
+  SELECT
+    CASE
+      WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop'
+      WHEN t.food_stand_id IS NOT NULL THEN 'FoodStand'
+      ELSE 'Unknown'
+    END AS venue_type,
+    COALESCE(t.gift_shop_id, t.food_stand_id) AS venue_id,
+    COALESCE(gs.name, fs.name) AS venue_name,
+    ti.product_id,
+    SUM(ti.quantity) AS qty_sold,
+    SUM(ti.quantity * ti.product_price) AS product_revenue
+  FROM `Transaction` t
+  JOIN `TransactionItem` ti ON ti.transaction_id = t.transaction_id
+  LEFT JOIN GiftShop gs ON gs.gift_shop_id = t.gift_shop_id
+  LEFT JOIN FoodStand fs ON fs.food_stand_id = t.food_stand_id
+  WHERE t.gift_shop_id IS NOT NULL OR t.food_stand_id IS NOT NULL
+  GROUP BY
+    CASE
+      WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop'
+      WHEN t.food_stand_id IS NOT NULL THEN 'FoodStand'
+      ELSE 'Unknown'
+    END,
+    COALESCE(t.gift_shop_id, t.food_stand_id),
+    COALESCE(gs.name, fs.name),
+    ti.product_id
+),
+totals AS (
+  SELECT
+    venue_type,
+    venue_id,
+    venue_name,
+    SUM(product_revenue) AS total_revenue
+  FROM sales
+  GROUP BY venue_type, venue_id, venue_name
+),
+ranked AS (
+  SELECT
+    s.*,
+    RANK() OVER (
+      PARTITION BY s.venue_type, s.venue_id
+      ORDER BY s.qty_sold DESC
+    ) AS rnk
+  FROM sales s
+)
+SELECT
+  t.venue_type,
+  t.venue_id,
+  t.venue_name,
+  t.total_revenue,
+  r.product_id AS top_product_id,
+  p.name AS top_product_name,
+  r.qty_sold AS top_product_qty,
+  r.product_revenue AS top_product_revenue
+FROM totals t
+JOIN ranked r
+  ON r.venue_type = t.venue_type
+ AND r.venue_id = t.venue_id
+ AND r.venue_name = t.venue_name
+ AND r.rnk = 1
+LEFT JOIN Product p ON p.product_id = r.product_id;
+
+DROP VIEW IF EXISTS v_worker_workload;
+CREATE VIEW v_worker_workload AS
+SELECT
+  w.worker_id,
+  CONCAT(w.first_name, ' ', w.last_name) AS worker_name,
+  w.role,
+  COALESCE(fs_cnt.feeding_schedule_count, 0) AS feeding_schedule_count,
+  COALESCE(vr_cnt.vet_record_count, 0) AS vet_record_count,
+  COALESCE(ev_cnt.events_count, 0) AS events_count,
+  (
+    COALESCE(fs_cnt.feeding_schedule_count, 0)
+    + COALESCE(vr_cnt.vet_record_count, 0)
+    + COALESCE(ev_cnt.events_count, 0)
+  ) AS total_responsibilities
+FROM Worker w
+LEFT JOIN (
+  SELECT worker_id, COUNT(*) AS feeding_schedule_count
+  FROM FeedingSchedule
+  GROUP BY worker_id
+) fs_cnt ON fs_cnt.worker_id = w.worker_id
+LEFT JOIN (
+  SELECT worker_id, COUNT(*) AS vet_record_count
+  FROM VetRecord
+  GROUP BY worker_id
+) vr_cnt ON vr_cnt.worker_id = w.worker_id
+LEFT JOIN (
+  SELECT enclosure_id, COUNT(*) AS events_count
+  FROM Event
+  GROUP BY enclosure_id
+) ev_cnt ON ev_cnt.enclosure_id = w.enclosure_id;

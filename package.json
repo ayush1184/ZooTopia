@@ -15,7 +15,8 @@
     "seed-admin": "node server/seed-admin.js",
     "seed-example-roles": "bun server/seed-example-roles.js",
     "seed-animals": "bun server/seed-animals.js",
-    "seed-users": "bun server/seed-users.js"
+    "seed-users": "bun server/seed-users.js",
+    "seed-dummy-data": "bun server/seed-dummy-data.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
