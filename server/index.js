@@ -222,6 +222,17 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
+  if (url.pathname === '/api/tickets' && req.method === 'GET') {
+    const response = await listTickets();
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  const ticketsIdMatch = url.pathname.match(/^\/api\/tickets\/(\d+)$/);
+  if (ticketsIdMatch && req.method === 'GET') {
+    const response = await getTicket(Number(ticketsIdMatch[1]));
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
   if (url.pathname.startsWith('/api/admin/')) {
     try {
       const response = await handleAdmin(req, url);
@@ -666,6 +677,44 @@ async function getEvent(eventId) {
   } catch (err) {
     console.error('getEvent:', err);
     return { data: { error: 'Failed to load event' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listTickets() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ticket_type_id AS ticket_id, name AS age_group, price, valid_days, description
+       FROM ticket_type
+       ORDER BY price, ticket_type_id`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listTickets:', err);
+    return { data: { error: 'Failed to list tickets' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function getTicket(ticketId) {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ticket_type_id AS ticket_id, name AS age_group, price, valid_days, description
+       FROM ticket_type
+       WHERE ticket_type_id = ?`,
+      [ticketId],
+    );
+    if (rows.length === 0) {
+      return { data: { error: 'Ticket not found' }, status: 404 };
+    }
+    return { data: rows[0], status: 200 };
+  } catch (err) {
+    console.error('getTicket:', err);
+    return { data: { error: 'Failed to load ticket' }, status: 500 };
   } finally {
     conn.release();
   }

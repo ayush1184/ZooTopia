@@ -19,7 +19,7 @@ const navLinks = [
     href: '#visit',
     children: [
       { label: 'Plan Your Visit', href: '#visit' },
-      { label: 'Tickets', href: '#tickets' },
+      { label: 'Tickets', href: '/tickets' },
       { label: 'Hours & Information', href: '#hours' },
     ],
   },
