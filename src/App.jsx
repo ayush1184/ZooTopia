@@ -13,6 +13,7 @@ import AnimalsPage from './pages/AnimalsPage'
 import AnimalDetailPage from './pages/AnimalDetailPage'
 import EnclosuresPage from './pages/EnclosuresPage'
 import SupportPage from './pages/SupportPage'
+import VisitPage from './pages/VisitPage'
 
 function App() {
   return (
@@ -39,6 +40,7 @@ function App() {
           <Route path="/animals/:id" element={<AnimalDetailPage />} />
           <Route path="/enclosures" element={<EnclosuresPage />} />
           <Route path="/support" element={<SupportPage />} />
+          <Route path="/visit" element={<VisitPage />} />
         </Routes>
       </main>
       <Footer />

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { Menu, X, LogOut, Settings } from 'lucide-react'
+import { Menu, X, LogOut, Settings, ChevronDown } from 'lucide-react'
 
 const USER_STORAGE_KEY = 'zootopia_user'
 
@@ -14,13 +14,11 @@ function getInitials(username) {
 }
 
 const navLinks = [
-  { label: 'Visit', href: '#visit' },
   { label: 'Animals', href: '/animals' },
   { label: 'Enclosures', href: '/enclosures' },
   { label: 'Experiences', href: '#experiences' },
   { label: 'Events', href: '#events' },
-  { label: 'Support', href: '/support',
-}
+  { label: 'Support', href: '/support' },
 ]
 
 function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
@@ -463,6 +461,7 @@ export default function Header() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [signInOpen, setSignInOpen] = useState(false)
   const [signUpOpen, setSignUpOpen] = useState(false)
+  const [visitDropdownOpen, setVisitDropdownOpen] = useState(false)
   const [user, setUser] = useState(() => {
     try {
       const s = localStorage.getItem(USER_STORAGE_KEY)
@@ -473,6 +472,7 @@ export default function Header() {
   })
   const [avatarOpen, setAvatarOpen] = useState(false)
   const avatarRef = useRef(null)
+  const visitRef = useRef(null)
 
   useEffect(() => {
     if (user) localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user))
@@ -487,6 +487,17 @@ export default function Header() {
     document.addEventListener('click', handleClickOutside)
     return () => document.removeEventListener('click', handleClickOutside)
   }, [avatarOpen])
+
+  useEffect(() => {
+    if (!visitDropdownOpen) return
+    const handleClickOutside = (e) => {
+      if (visitRef.current && !visitRef.current.contains(e.target)) {
+        setVisitDropdownOpen(false)
+      }
+    }
+    document.addEventListener('click', handleClickOutside)
+    return () => document.removeEventListener('click', handleClickOutside)
+  }, [visitDropdownOpen])
 
   async function handleSignOut() {
     try {
@@ -592,6 +603,38 @@ export default function Header() {
 
       <nav className="hidden lg:block bg-zoo-dark h-12" aria-label="Main navigation">
         <div className="max-w-7xl mx-auto px-4 h-full flex items-center gap-8">
+          <div key="plan-your-visit" className="relative h-full flex items-center" ref={visitRef}>
+            <button
+              type="button"
+              onClick={() => setVisitDropdownOpen((prev) => !prev)}
+              className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium h-full flex items-center gap-1"
+              aria-expanded={visitDropdownOpen}
+              aria-haspopup="true"
+            >
+              Plan Your Visit
+              <ChevronDown size={16} />
+            </button>
+
+            {visitDropdownOpen && (
+              <div className="absolute top-full left-0 mt-2 w-48 bg-white border border-border rounded-lg shadow-lg z-50 overflow-hidden">
+                <Link
+                  to="/visit"
+                  onClick={() => setVisitDropdownOpen(false)}
+                  className="block px-4 py-3 text-sm text-foreground hover:bg-emerald-50"
+                >
+                  Visit
+                </Link>
+                <Link
+                  to="/tickets"
+                  onClick={() => setVisitDropdownOpen(false)}
+                  className="block px-4 py-3 text-sm text-foreground hover:bg-emerald-50"
+                >
+                  Tickets
+                </Link>
+              </div>
+            )}
+          </div>
+
           {navLinks.map((item) => (
             <div key={item.label} className="h-full flex items-center">
               {item.href.startsWith('/') ? (
@@ -616,7 +659,28 @@ export default function Header() {
 
       {mobileOpen && (
         <div className="lg:hidden bg-card border-t border-border shadow-lg">
-          <nav className="max-w-7xl mx-auto px-4 py-4 flex flex-col gap-4" aria-label="Mobile navigation">
+          <nav
+            className="max-w-7xl mx-auto px-4 py-4 flex flex-col gap-4"
+            aria-label="Mobile navigation"
+          >
+            <div className="flex flex-col">
+              <span className="font-heading text-foreground py-2">Plan Your Visit</span>
+              <Link
+                to="/visit"
+                className="font-heading text-foreground hover:text-primary py-2 pl-4"
+                onClick={() => setMobileOpen(false)}
+              >
+                Visit
+              </Link>
+              <Link
+                to="/tickets"
+                className="font-heading text-foreground hover:text-primary py-2 pl-4"
+                onClick={() => setMobileOpen(false)}
+              >
+                Tickets
+              </Link>
+            </div>
+
             {navLinks.map((item) => (
               <div key={item.label} className="flex flex-col">
                 {item.href.startsWith('/') ? (
