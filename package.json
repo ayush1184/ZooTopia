@@ -4,6 +4,9 @@
   "version": "0.0.0",
   "type": "module",
   "packageManager": "bun@1.1.0",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "vite",
     "server": "node server/index.js",
@@ -11,7 +14,8 @@
     "preview": "vite preview",
     "seed-admin": "node server/seed-admin.js",
     "seed-example-roles": "bun server/seed-example-roles.js",
-    "seed-animals": "bun server/seed-animals.js"
+    "seed-animals": "bun server/seed-animals.js",
+    "seed-users": "bun server/seed-users.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",

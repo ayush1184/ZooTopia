@@ -10,8 +10,15 @@ import AnimalsPage from './pages/AnimalsPage'
 import AnimalDetailPage from './pages/AnimalDetailPage'
 import EnclosuresPage from './pages/EnclosuresPage'
 import EnclosureDetailPage from './pages/EnclosureDetailPage'
+<<<<<<< HEAD
 import EventsPage from './pages/EventsPage'
 import EventDetailPage from './pages/EventDetailPage'
+=======
+import GiftShopPage from './pages/GiftShopPage'
+import FoodStandPage from './pages/FoodStandPage'
+import TransactionsPage from './pages/TransactionsPage'
+import WorkerTransactionsPage from './pages/WorkerTransactionsPage'
+>>>>>>> master
 
 function App() {
   return (
@@ -35,8 +42,20 @@ function App() {
           <Route path="/animals/:id" element={<AnimalDetailPage />} />
           <Route path="/enclosures" element={<EnclosuresPage />} />
           <Route path="/enclosures/:id" element={<EnclosureDetailPage />} />
+<<<<<<< HEAD
           <Route path="/events" element={<EventsPage />} />
           <Route path="/events/:id" element={<EventDetailPage />} />
+=======
+          <Route path="/enclosure" element={<EnclosuresPage />} />
+          <Route path="/giftshops" element={<GiftShopPage />} />
+          <Route path="/giftshop" element={<GiftShopPage />} />
+          <Route path="/foodstands" element={<FoodStandPage />} />
+          <Route path="/foodstand" element={<FoodStandPage />} />
+          <Route path="/transactions" element={<TransactionsPage />} />
+          <Route path="/transaction" element={<TransactionsPage />} />
+          <Route path="/worker-transactions" element={<WorkerTransactionsPage />} />
+          <Route path="/worker-transaction" element={<WorkerTransactionsPage />} />
+>>>>>>> master
         </Routes>
       </main>
       <Footer />

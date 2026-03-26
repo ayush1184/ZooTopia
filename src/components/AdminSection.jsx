@@ -1,10 +1,10 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
 import { X, Plus, ChevronDown } from 'lucide-react'
 
 const api = (path, options = {}) =>
   fetch(path, { ...options, credentials: 'include' })
 
-function AddModal({ isOpen, onClose, title, children, onSubmit }) {
+function AddModal({ isOpen, onClose, title, children, onSubmit, onSuccess }) {
   const [submitting, setSubmitting] = useState(false)
   const [message, setMessage] = useState(null)
 
@@ -32,6 +32,7 @@ function AddModal({ isOpen, onClose, title, children, onSubmit }) {
       } else {
         setMessage({ type: 'success', text: 'Saved successfully.' })
         e.target.reset()
+        onSuccess?.()
         setTimeout(() => {
           onClose()
         }, 800)
@@ -163,30 +164,49 @@ export default function AdminSection({ showTitle = true }) {
     }
   }, [dropdownOpen])
 
-  useEffect(() => {
-    let cancelled = false
-    async function load() {
-      try {
-        const [sRes, eRes] = await Promise.all([
-          api('/api/admin/species'),
-          api('/api/admin/enclosures'),
-        ])
-        if (cancelled) return
-        if (sRes.ok) {
-          const data = await sRes.json()
-          setSpecies(Array.isArray(data) ? data : [])
-        }
-        if (eRes.ok) {
-          const data = await eRes.json()
-          setEnclosures(Array.isArray(data) ? data : [])
-        }
-      } catch {
-        if (!cancelled) setMsg({ type: 'error', text: 'Failed to load options.' })
+  const reloadOptions = useCallback(async () => {
+    try {
+      const [sRes, eRes] = await Promise.all([
+        api('/api/admin/species'),
+        api('/api/admin/enclosures'),
+      ])
+      let errText = null
+      if (sRes.ok) {
+        const data = await sRes.json()
+        setSpecies(Array.isArray(data) ? data : [])
+      } else {
+        setSpecies([])
+        const err = await sRes.json().catch(() => ({}))
+        errText =
+          typeof err.error === 'string'
+            ? err.error
+            : `Could not load species (HTTP ${sRes.status}). Add species only works if the species table exists.`
       }
+      if (eRes.ok) {
+        const data = await eRes.json()
+        setEnclosures(Array.isArray(data) ? data : [])
+      } else {
+        setEnclosures([])
+        if (!errText) {
+          const err = await eRes.json().catch(() => ({}))
+          errText =
+            typeof err.error === 'string' ? err.error : `Could not load enclosures (HTTP ${eRes.status}).`
+        }
+      }
+      if (errText) setMsg({ type: 'error', text: errText })
+      else setMsg(null)
+    } catch {
+      setMsg({ type: 'error', text: 'Failed to load species or enclosures.' })
     }
-    load()
-    return () => { cancelled = true }
   }, [])
+
+  useEffect(() => {
+    reloadOptions()
+  }, [reloadOptions])
+
+  useEffect(() => {
+    if (openModal === 'animal') reloadOptions()
+  }, [openModal, reloadOptions])
 
   async function postForm(path, body) {
     const res = await api(path, {
@@ -248,6 +268,7 @@ export default function AdminSection({ showTitle = true }) {
         isOpen={openModal === 'species'}
         onClose={() => setOpenModal(null)}
         title="Add Species"
+        onSuccess={reloadOptions}
         onSubmit={async (e) => {
           const form = e.target
           return postForm('/api/admin/species', {
@@ -281,11 +302,11 @@ export default function AdminSection({ showTitle = true }) {
         }}
       >
         <Input label="Name" name="name" required />
-        <Input label="Enclosure type" name="enclosure_type" />
-        <Input label="Capacity" name="capacity" type="number" />
+        <Input label="Enclosure type" name="enclosure_type" required />
+        <Input label="Capacity" name="capacity" type="number" required />
         <Input label="Current occupancy" name="current_occupancy" type="number" />
-        <Input label="Location zone" name="location_zone" />
-        <Input label="Maintenance cost" name="maintenance_cost" type="number" step="0.01" />
+        <Input label="Location zone" name="location_zone" required />
+        <Input label="Maintenance cost" name="maintenance_cost" type="number" step="0.01" required />
       </AddModal>
 
       <AddModal
@@ -294,10 +315,13 @@ export default function AdminSection({ showTitle = true }) {
         title="Add Animal"
         onSubmit={async (e) => {
           const form = e.target
+          const sid = form.species_id?.value
+          const sp = species.find((s) => String(s.species_id) === String(sid))
           return postForm('/api/admin/animals', {
-            species_id: form.species_id?.value,
             enclosure_id: form.enclosure_id?.value,
             name: form.name?.value?.trim(),
+            common_name: sp?.common_name?.trim() || null,
+            scientific_name: sp?.scientific_name?.trim() || null,
             birth_date: form.birth_date?.value || null,
             sex: form.sex?.value?.trim() || null,
             health_status: form.health_status?.value?.trim() || null,
@@ -306,6 +330,11 @@ export default function AdminSection({ showTitle = true }) {
         }}
       >
         <Select label="Species" name="species_id" required options={species} valueKey="species_id" labelKey="common_name" />
+        {species.length === 0 && (
+          <p className="text-sm text-amber-700 dark:text-amber-400">
+            No species in the database yet. Use &quot;Add Species&quot; first, then open &quot;Add Animal&quot; again.
+          </p>
+        )}
         <Select label="Enclosure" name="enclosure_id" required options={enclosures} valueKey="enclosure_id" labelKey="name" />
         <Input label="Name" name="name" required />
         <Input label="Birth date" name="birth_date" type="date" />
@@ -326,18 +355,14 @@ export default function AdminSection({ showTitle = true }) {
             description: form.description?.value?.trim() || null,
             event_datetime: form.event_datetime?.value || null,
             duration_minutes: form.duration_minutes?.value ? Number(form.duration_minutes.value) : null,
-            max_capacity: form.max_capacity?.value ? Number(form.max_capacity.value) : null,
-            additional_cost: form.additional_cost?.value ? Number(form.additional_cost.value) : null,
           })
         }}
       >
         <Select label="Enclosure" name="enclosure_id" required options={enclosures} valueKey="enclosure_id" labelKey="name" />
         <Input label="Name" name="name" required />
         <Input label="Description" name="description" />
-        <Input label="Event date & time" name="event_datetime" type="datetime-local" />
-        <Input label="Duration (minutes)" name="duration_minutes" type="number" />
-        <Input label="Max capacity" name="max_capacity" type="number" />
-        <Input label="Additional cost" name="additional_cost" type="number" step="0.01" />
+        <Input label="Event date & time" name="event_datetime" type="datetime-local" required />
+        <Input label="Duration (minutes)" name="duration_minutes" type="number" required />
       </AddModal>
 
       <AddModal
@@ -395,9 +420,9 @@ export default function AdminSection({ showTitle = true }) {
         }}
       >
         <Input label="Name" name="name" required />
-        <Input label="Location" name="location" />
-        <Input label="Opening time" name="opening_time" type="time" />
-        <Input label="Closing time" name="closing_time" type="time" />
+        <Input label="Location" name="location" required />
+        <Input label="Opening time" name="opening_time" type="time" required />
+        <Input label="Closing time" name="closing_time" type="time" required />
       </AddModal>
 
       <AddModal
@@ -415,9 +440,9 @@ export default function AdminSection({ showTitle = true }) {
         }}
       >
         <Input label="Name" name="name" required />
-        <Input label="Location" name="location" />
-        <Input label="Opening time" name="opening_time" type="time" />
-        <Input label="Closing time" name="closing_time" type="time" />
+        <Input label="Location" name="location" required />
+        <Input label="Opening time" name="opening_time" type="time" required />
+        <Input label="Closing time" name="closing_time" type="time" required />
       </AddModal>
 
       <AddModal
@@ -429,6 +454,7 @@ export default function AdminSection({ showTitle = true }) {
           return postForm('/api/admin/workers', {
             first_name: form.first_name?.value?.trim(),
             last_name: form.last_name?.value?.trim(),
+            email: form.email?.value?.trim(),
             role: form.role?.value?.trim() || 'worker',
             hire_date: form.hire_date?.value || null,
             salary: form.salary?.value ? Number(form.salary.value) : null,
@@ -440,6 +466,7 @@ export default function AdminSection({ showTitle = true }) {
       >
         <Input label="First name" name="first_name" required />
         <Input label="Last name" name="last_name" required />
+        <Input label="Email (login)" name="email" type="email" required />
         <div className="flex flex-col gap-1">
           <label htmlFor="worker_role" className="text-sm font-medium text-foreground">Role</label>
           <select id="worker_role" name="role" className="border border-border rounded px-3 py-2 text-foreground bg-background">
@@ -447,8 +474,8 @@ export default function AdminSection({ showTitle = true }) {
             <option value="admin">Admin</option>
           </select>
         </div>
-        <Input label="Hire date" name="hire_date" type="date" />
-        <Input label="Salary" name="salary" type="number" step="0.01" />
+        <Input label="Hire date" name="hire_date" type="date" required />
+        <Input label="Salary" name="salary" type="number" step="0.01" required />
         <Input label="Phone" name="phone" />
         <Input label="Username (login)" name="username" required />
         <Input label="Password" name="password" type="password" required />

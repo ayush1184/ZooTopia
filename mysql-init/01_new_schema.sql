@@ -114,6 +114,14 @@ CREATE TABLE Customer (
     date_of_birth       DATE              NOT NULL
 ) ENGINE=InnoDB;
 
+CREATE TABLE species (
+    species_id          INT AUTO_INCREMENT PRIMARY KEY,
+    common_name         VARCHAR(255)      NOT NULL,
+    scientific_name     VARCHAR(255)      NOT NULL,
+    conservation_status VARCHAR(100),
+    diet_type           VARCHAR(100)
+) ENGINE=InnoDB;
+
 CREATE TABLE Animal (
     animal_id       INT AUTO_INCREMENT PRIMARY KEY,
     enclosure_id    INT              NOT NULL,
@@ -193,6 +201,22 @@ CREATE TABLE CustomerMembership (
     CONSTRAINT fk_membership_customer
         FOREIGN KEY (customer_id) REFERENCES Customer(customer_id)
         ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE ticket_type (
+    ticket_type_id INT AUTO_INCREMENT PRIMARY KEY,
+    name           VARCHAR(255)     NOT NULL,
+    price          DECIMAL(10,2),
+    valid_days     INT,
+    description    TEXT
+) ENGINE=InnoDB;
+
+CREATE TABLE membership_type (
+    membership_type_id INT AUTO_INCREMENT PRIMARY KEY,
+    name                 VARCHAR(255) NOT NULL,
+    price                DECIMAL(10,2),
+    duration_months      INT,
+    benefits             TEXT
 ) ENGINE=InnoDB;
 
 -- =========================

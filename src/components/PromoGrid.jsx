@@ -5,7 +5,7 @@ const promos = [
     title: 'Gift Shop',
     cta: 'Browse merchandise',
     image: '/assets/promo-shop.jpg',
-    href: '#shop',
+    href: '/giftshops',
   },
   {
     id: 2,
@@ -13,7 +13,7 @@ const promos = [
     title: 'Zoo Food Stands',
     cta: 'View Menus',
     image: '/assets/promo-foodstand.jpg',
-    href: '#restaurants',
+    href: '/foodstands',
   }, 
   {
     id: 3,
