@@ -9,6 +9,8 @@ import SettingsPage from './pages/SettingsPage'
 import AnimalsPage from './pages/AnimalsPage'
 import AnimalDetailPage from './pages/AnimalDetailPage'
 import EnclosuresPage from './pages/EnclosuresPage'
+import SupportPage from './pages/SupportPage'
+import VisitPage from './pages/VisitPage'
 import EnclosureDetailPage from './pages/EnclosureDetailPage'
 import GiftShopPage from './pages/GiftShopPage'
 import FoodStandPage from './pages/FoodStandPage'
@@ -25,10 +27,10 @@ function App() {
             path="/"
             element={
               <>
-                <HeroBanner/>
-                <ZooHoursBar/>
-                <LiveDisplays/>
-                <PromoGrid/>
+                <HeroBanner />
+                <ZooHoursBar />
+                <LiveDisplays />
+                <PromoGrid />
               </>
             }
           />
@@ -46,6 +48,8 @@ function App() {
           <Route path="/transaction" element={<TransactionsPage />} />
           <Route path="/worker-transactions" element={<WorkerTransactionsPage />} />
           <Route path="/worker-transaction" element={<WorkerTransactionsPage />} />
+          <Route path="/support" element={<SupportPage />} />
+          <Route path="/visit" element={<VisitPage />} />
         </Routes>
       </main>
       <Footer />

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { Menu, X, LogOut, Settings } from 'lucide-react'
+import { Menu, X, LogOut, Settings, ChevronDown } from 'lucide-react'
 
 const USER_STORAGE_KEY = 'zootopia_user'
 
@@ -193,20 +193,33 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
               <span className="font-medium text-foreground capitalize">{userType}</span>
               <button
                 type="button"
-                onClick={() => { setUserType(null); setError(null); setNotice(null) }}
+                onClick={() => {
+                  setUserType(null)
+                  setError(null)
+                  setNotice(null)
+                }}
                 className="text-xs text-primary hover:underline"
               >
                 Change
               </button>
             </div>
             {error && (
-              <p className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400 text-sm" role="alert">
+              <p
+                className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400 text-sm"
+                role="alert"
+              >
                 {error}
               </p>
             )}
             {notice === 'signup' && (
-              <div className="mb-4 px-3 py-2 rounded-sm bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm" role="alert">
-                <p className="mb-2">No account found with that username. Please sign up to create a customer account.</p>
+              <div
+                className="mb-4 px-3 py-2 rounded-sm bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm"
+                role="alert"
+              >
+                <p className="mb-2">
+                  No account found with that username. Please sign up to create a customer
+                  account.
+                </p>
                 <button
                   type="button"
                   onClick={handleOpenSignUp}
@@ -217,13 +230,20 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
               </div>
             )}
             {notice === 'worker_admin' && (
-              <p className="mb-4 px-3 py-2 rounded-sm bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm" role="alert">
-                Your login credentials were not found. Please ask an Administrator to create your account.
+              <p
+                className="mb-4 px-3 py-2 rounded-sm bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm"
+                role="alert"
+              >
+                Your login credentials were not found. Please ask an Administrator to create
+                your account.
               </p>
             )}
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
               <div>
-                <label htmlFor="signin-username" className="block text-sm font-medium text-foreground mb-1.5">
+                <label
+                  htmlFor="signin-username"
+                  className="block text-sm font-medium text-foreground mb-1.5"
+                >
                   Username
                 </label>
                 <input
@@ -237,7 +257,10 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
                 />
               </div>
               <div>
-                <label htmlFor="signin-password" className="block text-sm font-medium text-foreground mb-1.5">
+                <label
+                  htmlFor="signin-password"
+                  className="block text-sm font-medium text-foreground mb-1.5"
+                >
                   Password
                 </label>
                 <input
@@ -345,17 +368,20 @@ function SignUpModal({ isOpen, onClose }) {
           </button>
         </div>
         {error && (
-          <p className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400 text-sm" role="alert">
+          <p
+            className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400 text-sm"
+            role="alert"
+          >
             {error}
           </p>
         )}
-        <form
-          onSubmit={handleSubmit}
-          className="flex flex-col gap-4"
-        >
+        <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="grid grid-cols-2 gap-4">
             <div>
-              <label htmlFor="signup_first_name" className="block text-sm font-medium text-foreground mb-1.5">
+              <label
+                htmlFor="signup_first_name"
+                className="block text-sm font-medium text-foreground mb-1.5"
+              >
                 First name
               </label>
               <input
@@ -369,7 +395,10 @@ function SignUpModal({ isOpen, onClose }) {
               />
             </div>
             <div>
-              <label htmlFor="signup_last_name" className="block text-sm font-medium text-foreground mb-1.5">
+              <label
+                htmlFor="signup_last_name"
+                className="block text-sm font-medium text-foreground mb-1.5"
+              >
                 Last name
               </label>
               <input
@@ -384,7 +413,10 @@ function SignUpModal({ isOpen, onClose }) {
             </div>
           </div>
           <div>
-            <label htmlFor="signup_email" className="block text-sm font-medium text-foreground mb-1.5">
+            <label
+              htmlFor="signup_email"
+              className="block text-sm font-medium text-foreground mb-1.5"
+            >
               Email
             </label>
             <input
@@ -398,7 +430,10 @@ function SignUpModal({ isOpen, onClose }) {
             />
           </div>
           <div>
-            <label htmlFor="signup_phone" className="block text-sm font-medium text-foreground mb-1.5">
+            <label
+              htmlFor="signup_phone"
+              className="block text-sm font-medium text-foreground mb-1.5"
+            >
               Phone
             </label>
             <input
@@ -411,7 +446,10 @@ function SignUpModal({ isOpen, onClose }) {
             />
           </div>
           <div>
-            <label htmlFor="signup_date_of_birth" className="block text-sm font-medium text-foreground mb-1.5">
+            <label
+              htmlFor="signup_date_of_birth"
+              className="block text-sm font-medium text-foreground mb-1.5"
+            >
               Date of birth
             </label>
             <input
@@ -424,7 +462,10 @@ function SignUpModal({ isOpen, onClose }) {
             />
           </div>
           <div>
-            <label htmlFor="signup_username" className="block text-sm font-medium text-foreground mb-1.5">
+            <label
+              htmlFor="signup_username"
+              className="block text-sm font-medium text-foreground mb-1.5"
+            >
               Username
             </label>
             <input
@@ -438,7 +479,10 @@ function SignUpModal({ isOpen, onClose }) {
             />
           </div>
           <div>
-            <label htmlFor="signup_password" className="block text-sm font-medium text-foreground mb-1.5">
+            <label
+              htmlFor="signup_password"
+              className="block text-sm font-medium text-foreground mb-1.5"
+            >
               Password
             </label>
             <input
@@ -469,6 +513,7 @@ export default function Header() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [signInOpen, setSignInOpen] = useState(false)
   const [signUpOpen, setSignUpOpen] = useState(false)
+  const [visitDropdownOpen, setVisitDropdownOpen] = useState(false)
   const [user, setUser] = useState(() => {
     try {
       const s = localStorage.getItem(USER_STORAGE_KEY)
@@ -479,6 +524,7 @@ export default function Header() {
   })
   const [avatarOpen, setAvatarOpen] = useState(false)
   const avatarRef = useRef(null)
+  const visitRef = useRef(null)
 
   useEffect(() => {
     if (user) localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user))
@@ -493,6 +539,17 @@ export default function Header() {
     document.addEventListener('click', handleClickOutside)
     return () => document.removeEventListener('click', handleClickOutside)
   }, [avatarOpen])
+
+  useEffect(() => {
+    if (!visitDropdownOpen) return
+    const handleClickOutside = (e) => {
+      if (visitRef.current && !visitRef.current.contains(e.target)) {
+        setVisitDropdownOpen(false)
+      }
+    }
+    document.addEventListener('click', handleClickOutside)
+    return () => document.removeEventListener('click', handleClickOutside)
+  }, [visitDropdownOpen])
 
   async function handleSignOut() {
     try {
@@ -736,14 +793,20 @@ export default function Header() {
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:text-primary"
-                    onClick={() => { setMobileOpen(false); setSignInOpen(true) }}
+                    onClick={() => {
+                      setMobileOpen(false)
+                      setSignInOpen(true)
+                    }}
                   >
                     Sign in
                   </button>
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm bg-primary text-primary-foreground text-center hover:opacity-90"
-                    onClick={() => { setMobileOpen(false); setSignUpOpen(true) }}
+                    onClick={() => {
+                      setMobileOpen(false)
+                      setSignUpOpen(true)
+                    }}
                   >
                     Sign up
                   </button>
@@ -757,7 +820,10 @@ export default function Header() {
       <SignInModal
         isOpen={signInOpen}
         onClose={() => setSignInOpen(false)}
-        onOpenSignUp={() => { setSignInOpen(false); setSignUpOpen(true) }}
+        onOpenSignUp={() => {
+          setSignInOpen(false)
+          setSignUpOpen(true)
+        }}
         onSignInSuccess={(data) => setUser(data)}
       />
       <SignUpModal isOpen={signUpOpen} onClose={() => setSignUpOpen(false)} />

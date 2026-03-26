@@ -1,113 +1,160 @@
-import { useState, useEffect } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { PawPrint, MapPin } from 'lucide-react'
 
 export default function AnimalsPage() {
   const [animals, setAnimals] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
+  const [selectedExhibit, setSelectedExhibit] = useState('all')
+
   useEffect(() => {
-    let cancelled = false
-    async function fetchAnimals() {
+    let ignore = false
+
+    async function loadAnimals() {
+      setLoading(true)
+      setError(null)
+
       try {
-        const res = await fetch('/api/animals', { credentials: 'include' })
-        if (cancelled) return
+        const res = await fetch('/api/animals', {
+          credentials: 'include',
+        })
+
+        const data = await res.json().catch(() => [])
+
         if (!res.ok) {
-          const data = await res.json().catch(() => ({}))
-          setError(data.error || 'Failed to load animals')
-          setAnimals([])
-          return
+          throw new Error(data.error || 'Failed to load animals.')
         }
-        const data = await res.json()
-        setAnimals(Array.isArray(data) ? data : [])
-        setError(null)
-      } catch {
-        if (!cancelled) {
-          setError('Unable to reach server.')
+
+        if (!ignore) {
+          setAnimals(Array.isArray(data) ? data : [])
+        }
+      } catch (err) {
+        if (!ignore) {
+          setError(err.message || 'Unable to load animals.')
           setAnimals([])
         }
       } finally {
-        if (!cancelled) setLoading(false)
+        if (!ignore) setLoading(false)
       }
     }
-    fetchAnimals()
-    return () => { cancelled = true }
+
+    loadAnimals()
+    return () => { ignore = true }
   }, [])
 
-  if (loading) {
-    return (
-      <div className="max-w-6xl mx-auto px-4 py-12 flex justify-center">
-        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
-        <span className="sr-only">Loading animals…</span>
-      </div>
-    )
-  }
+  // 🧠 Get unique exhibit options
+  const exhibitOptions = useMemo(() => {
+    const values = animals
+      .map(
+        (animal) =>
+          animal.exhibit ||
+          animal.exhibit_name ||
+          animal.enclosure_name ||
+          animal.enclosure ||
+          ''
+      )
+      .filter(Boolean)
 
-  if (error) {
-    return (
-      <div className="max-w-6xl mx-auto px-4 py-12">
-        <div className="bg-card border border-border rounded-lg p-6 text-center">
-          <p className="text-muted-foreground mb-4">{error}</p>
-          <Link to="/" className="text-sm font-medium text-primary hover:underline">Back to home</Link>
-        </div>
-      </div>
-    )
-  }
+    return [...new Set(values)].sort((a, b) => a.localeCompare(b))
+  }, [animals])
+
+  // 🧠 Filter animals
+  const filteredAnimals = useMemo(() => {
+    return animals.filter((animal) => {
+      const exhibit =
+        animal.exhibit ||
+        animal.exhibit_name ||
+        animal.enclosure_name ||
+        animal.enclosure ||
+        ''
+
+      return selectedExhibit === 'all' || exhibit === selectedExhibit
+    })
+  }, [animals, selectedExhibit])
 
   return (
-    <div className="max-w-6xl mx-auto px-4 py-8">
-      <h1 className="font-heading text-3xl font-bold text-foreground mb-2">Meet the Animals</h1>
-      <p className="text-muted-foreground mb-8">
-        Explore our residents by species and enclosure. Click an animal to learn more.
-      </p>
+    <main className="min-h-screen bg-background text-foreground">
+      <section className="max-w-7xl mx-auto px-4 py-10">
 
-      {animals.length === 0 ? (
-        <div className="bg-card border border-border rounded-lg p-8 text-center text-muted-foreground">
-          No animals are listed yet. Check back soon.
+        {/* Title */}
+        <div className="mb-8">
+          <h1 className="font-heading text-3xl md:text-4xl font-bold mb-2">
+            Animals
+          </h1>
+          <p className="text-muted-foreground">
+            Explore animals by exhibit.
+          </p>
         </div>
-      ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {animals.map((a) => (
-            <li key={a.animal_id}>
-              <Link
-                to={`/animals/${a.animal_id}`}
-                className="block h-full bg-card border border-border rounded-lg p-5 hover:border-primary/50 hover:shadow-md transition-all group"
-              >
-                <div className="flex items-start gap-3">
-                  <div
-                    className="w-12 h-12 rounded-full bg-primary/15 flex items-center justify-center shrink-0 group-hover:bg-primary/25 transition-colors"
-                    aria-hidden
-                  >
-                    <PawPrint className="w-6 h-6 text-primary" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="font-heading text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
-                      {a.name}
-                    </h2>
-                    <p className="text-sm text-muted-foreground">{a.species_name}</p>
-                    <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <MapPin className="w-3.5 h-3.5 shrink-0" />
-                      <span>{a.enclosure_name}</span>
-                    </div>
-                    {a.health_status && (
-                      <p className="mt-1.5 text-xs text-foreground/80">
-                        Health: <span className="capitalize">{a.health_status}</span>
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
 
-      <div className="mt-8">
-        <Link to="/" className="text-sm font-medium text-primary hover:underline">
-          Back to home
-        </Link>
-      </div>
-    </div>
+        {/* Filter */}
+        <div className="mb-8 max-w-sm">
+          <label className="block text-sm font-medium mb-1.5">
+            Filter by exhibit
+          </label>
+
+          <select
+            value={selectedExhibit}
+            onChange={(e) => setSelectedExhibit(e.target.value)}
+            className="w-full px-3 py-2 rounded-sm border border-border bg-card text-foreground"
+          >
+            <option value="all">All exhibits</option>
+            {exhibitOptions.map((exhibit) => (
+              <option key={exhibit} value={exhibit}>
+                {exhibit}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        {/* States */}
+        {loading ? (
+          <p>Loading animals...</p>
+        ) : error ? (
+          <p className="text-red-600">{error}</p>
+        ) : filteredAnimals.length === 0 ? (
+          <p>No animals found.</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+            {filteredAnimals.map((animal) => {
+              const exhibit =
+                animal.exhibit ||
+                animal.exhibit_name ||
+                animal.enclosure_name ||
+                animal.enclosure ||
+                'Unknown exhibit'
+
+              return (
+                <div
+                  key={animal.animal_id || animal.id}
+                  className="border border-border rounded-lg p-5 bg-card shadow-sm"
+                >
+                  <h2 className="font-heading text-xl font-bold mb-2">
+                    {animal.animal_name || animal.name}
+                  </h2>
+
+                  <p className="text-sm text-muted-foreground mb-2">
+                    {animal.species || 'Unknown species'}
+                  </p>
+
+                  <p className="text-sm">
+                    <span className="font-medium">Exhibit:</span> {exhibit}
+                  </p>
+
+                  {(animal.animal_id || animal.id) && (
+                    <Link
+                      to={`/animals/${animal.animal_id || animal.id}`}
+                      className="text-primary hover:underline text-sm mt-3 inline-block"
+                    >
+                      View details
+                    </Link>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+        )}
+      </section>
+    </main>
   )
 }
