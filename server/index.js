@@ -222,7 +222,6 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
-<<<<<<< HEAD
   if (url.pathname === '/api/tickets' && req.method === 'GET') {
     const response = await listTickets();
     jsonResponse(res, response.data, response.status);
