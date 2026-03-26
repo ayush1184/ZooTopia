@@ -9,7 +9,7 @@ const slides = [
     subtitle: 'Discover wildlife',
     title: 'Adventure Awaits',
     cta: 'Get Tickets',
-    ctaHref: '#tickets',
+    ctaHref: '/tickets',
   },
   {
     id: 2,
