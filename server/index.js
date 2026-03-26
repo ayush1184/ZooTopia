@@ -109,6 +109,19 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
+  if (url.pathname === '/api/events' && req.method === 'GET') {
+    const response = await listEvents();
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  
+  const eventIdMatch = url.pathname.match(/^\/api\/events\/(\d+)$/);
+  if (eventIdMatch && req.method === 'GET') {
+    const response = await getEvent(Number(eventIdMatch[1]));
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+
   const enclosureIdMatch = url.pathname.match(/^\/api\/enclosures\/(\d+)$/);
   if (enclosureIdMatch && req.method === 'GET') {
     const response = await getEnclosure(Number(enclosureIdMatch[1]));
@@ -563,6 +576,41 @@ async function getEnclosure(enclosureId) {
     conn.release();
   }
 }
+
+async function listEvents() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      'SELECT event_id, name, description, event_datetime, duration_minutes FROM Event ORDER BY event_datetime',
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listEvents:', err);
+    return { data: { error: 'Failed to list events' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function getEvent(eventId) {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      'SELECT e.event_id, e.name, e.description, e.event_datetime, e.duration_minutes, enc.name AS enclosure_name FROM Event e LEFT JOIN Enclosure enc ON e.enclosure_id = enc.enclosure_id WHERE e.event_id = ?',
+      [eventId],
+    );
+    if (rows.length === 0) {
+      return { data: { error: 'Event not found' }, status: 404 };
+    }
+    return { data: rows[0], status: 200 };
+  } catch (err) {
+    console.error('getEvent:', err);
+    return { data: { error: 'Failed to load event' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
 
 async function handleAdmin(req, url) {
   const forbidden = requireAdmin(req);

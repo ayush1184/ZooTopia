@@ -18,7 +18,7 @@ const navLinks = [
   { label: 'Animals', href: '/animals' },
   { label: 'Enclosures', href: '/enclosures' },
   { label: 'Experiences', href: '#experiences' },
-  { label: 'Events', href: '#events' },
+  { label: 'Events', href: '/events' },
   { label: 'Support', href: '#support' },
 ]
 
