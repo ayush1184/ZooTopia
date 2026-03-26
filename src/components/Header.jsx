@@ -265,7 +265,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
   )
 }
 
-function SignUpModal({ isOpen, onClose }) {
+function SignUpModal({ isOpen, onClose, onOpenSignIn}) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
 
@@ -309,6 +309,7 @@ function SignUpModal({ isOpen, onClose }) {
       }
       form.reset()
       onClose()
+      openSignIn?.(payload.username)
     } catch {
       setError('Unable to reach server. Please try again.')
     } finally {
@@ -760,7 +761,7 @@ export default function Header() {
         onOpenSignUp={() => { setSignInOpen(false); setSignUpOpen(true) }}
         onSignInSuccess={(data) => setUser(data)}
       />
-      <SignUpModal isOpen={signUpOpen} onClose={() => setSignUpOpen(false)} />
+      <SignUpModal isOpen={signUpOpen} onClose={() => setSignUpOpen(false)} onOpenSignIn={() => { setSignUpOpen(false); setSignInOpen(true) }} />
     </header>
   )
 }
