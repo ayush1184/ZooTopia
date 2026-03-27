@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { Menu, X, LogOut, Settings, ChevronDown } from 'lucide-react'
+import { Menu, X, LogOut, Settings } from 'lucide-react'
 
 const USER_STORAGE_KEY = 'zootopia_user'
 
@@ -16,11 +16,11 @@ function getInitials(username) {
 const navLinks = [
   {
     label: 'Visit',
-    href: '#visit',
+    href: '/visit',
     children: [
-      { label: 'Plan Your Visit', href: '#visit' },
-      { label: 'Tickets', href: '#tickets' },
-      { label: 'Hours & Information', href: '#hours' },
+      { label: 'Plan Your Visit', href: '/visit' },
+      { label: 'Tickets', href: '/visit' },
+      { label: 'Hours & Information', href: '/visit' },
     ],
   },
   {
@@ -28,8 +28,8 @@ const navLinks = [
     href: '/animals',
     children: [
       { label: 'All Animals', href: '/animals' },
-      { label: 'Featured Species', href: '#featured-animals' },
-      { label: 'Animal Encounters', href: '#animal-encounters' },
+      { label: 'Featured Species', href: '/animals' },
+      { label: 'Animal Encounters', href: '/animals' },
     ],
   },
   {
@@ -64,11 +64,11 @@ const navLinks = [
   },
   {
     label: 'Support',
-    href: '#support',
+    href: '/support',
     children: [
-      { label: 'Donate', href: '#donate' },
-      { label: 'Membership', href: '#membership' },
-      { label: 'Contact Us', href: '#contact' },
+      { label: 'Donate', href: '/support' },
+      { label: 'Membership', href: '/support' },
+      { label: 'Contact Us', href: '/support' },
     ],
   },
 ]
@@ -102,6 +102,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
     setError(null)
     setNotice(null)
     setLoading(true)
+
     try {
       const res = await fetch('/api/signin', {
         method: 'POST',
@@ -109,13 +110,16 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
         body: JSON.stringify({ username, password, userType }),
         credentials: 'include',
       })
+
       const data = await res.json().catch(() => ({}))
+
       if (res.ok) {
         form.reset()
         onSignInSuccess?.(data)
         onClose()
         return
       }
+
       if (res.status === 404 && data.error === 'not_found') {
         if (data.userType === 'customer') {
           setNotice('signup')
@@ -124,6 +128,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
         }
         return
       }
+
       setError(data.error || 'Sign in failed. Please try again.')
     } catch {
       setError('Unable to reach server. Please try again.')
@@ -203,6 +208,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
                 Change
               </button>
             </div>
+
             {error && (
               <p
                 className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400 text-sm"
@@ -211,6 +217,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
                 {error}
               </p>
             )}
+
             {notice === 'signup' && (
               <div
                 className="mb-4 px-3 py-2 rounded-sm bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm"
@@ -229,6 +236,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
                 </button>
               </div>
             )}
+
             {notice === 'worker_admin' && (
               <p
                 className="mb-4 px-3 py-2 rounded-sm bg-amber-50 dark:bg-amber-950/30 text-amber-800 dark:text-amber-200 text-sm"
@@ -238,6 +246,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
                 your account.
               </p>
             )}
+
             <form onSubmit={handleSubmit} className="flex flex-col gap-4">
               <div>
                 <label
@@ -256,6 +265,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
                   required
                 />
               </div>
+
               <div>
                 <label
                   htmlFor="signin-password"
@@ -273,6 +283,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
                   required
                 />
               </div>
+
               <button
                 type="submit"
                 disabled={loading}
@@ -317,19 +328,24 @@ function SignUpModal({ isOpen, onClose }) {
       username: form.signup_username.value,
       password: form.signup_password.value,
     }
+
     setError(null)
     setLoading(true)
+
     try {
       const res = await fetch('/api/signup', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })
+
       const data = await res.json().catch(() => ({}))
+
       if (!res.ok) {
         setError(data.error || 'Sign up failed. Please try again.')
         return
       }
+
       form.reset()
       onClose()
     } catch {
@@ -367,6 +383,7 @@ function SignUpModal({ isOpen, onClose }) {
             <X size={20} />
           </button>
         </div>
+
         {error && (
           <p
             className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 dark:bg-red-950/30 dark:text-red-400 text-sm"
@@ -375,6 +392,7 @@ function SignUpModal({ isOpen, onClose }) {
             {error}
           </p>
         )}
+
         <form onSubmit={handleSubmit} className="flex flex-col gap-4">
           <div className="grid grid-cols-2 gap-4">
             <div>
@@ -394,6 +412,7 @@ function SignUpModal({ isOpen, onClose }) {
                 required
               />
             </div>
+
             <div>
               <label
                 htmlFor="signup_last_name"
@@ -412,6 +431,7 @@ function SignUpModal({ isOpen, onClose }) {
               />
             </div>
           </div>
+
           <div>
             <label
               htmlFor="signup_email"
@@ -429,6 +449,7 @@ function SignUpModal({ isOpen, onClose }) {
               required
             />
           </div>
+
           <div>
             <label
               htmlFor="signup_phone"
@@ -445,6 +466,7 @@ function SignUpModal({ isOpen, onClose }) {
               placeholder="+1 (555) 000-0000"
             />
           </div>
+
           <div>
             <label
               htmlFor="signup_date_of_birth"
@@ -461,6 +483,7 @@ function SignUpModal({ isOpen, onClose }) {
               required
             />
           </div>
+
           <div>
             <label
               htmlFor="signup_username"
@@ -478,6 +501,7 @@ function SignUpModal({ isOpen, onClose }) {
               required
             />
           </div>
+
           <div>
             <label
               htmlFor="signup_password"
@@ -495,6 +519,7 @@ function SignUpModal({ isOpen, onClose }) {
               required
             />
           </div>
+
           <button
             type="submit"
             disabled={loading}
@@ -513,7 +538,6 @@ export default function Header() {
   const [mobileOpen, setMobileOpen] = useState(false)
   const [signInOpen, setSignInOpen] = useState(false)
   const [signUpOpen, setSignUpOpen] = useState(false)
-  const [visitDropdownOpen, setVisitDropdownOpen] = useState(false)
   const [user, setUser] = useState(() => {
     try {
       const s = localStorage.getItem(USER_STORAGE_KEY)
@@ -524,7 +548,6 @@ export default function Header() {
   })
   const [avatarOpen, setAvatarOpen] = useState(false)
   const avatarRef = useRef(null)
-  const visitRef = useRef(null)
 
   useEffect(() => {
     if (user) localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user))
@@ -539,17 +562,6 @@ export default function Header() {
     document.addEventListener('click', handleClickOutside)
     return () => document.removeEventListener('click', handleClickOutside)
   }, [avatarOpen])
-
-  useEffect(() => {
-    if (!visitDropdownOpen) return
-    const handleClickOutside = (e) => {
-      if (visitRef.current && !visitRef.current.contains(e.target)) {
-        setVisitDropdownOpen(false)
-      }
-    }
-    document.addEventListener('click', handleClickOutside)
-    return () => document.removeEventListener('click', handleClickOutside)
-  }, [visitDropdownOpen])
 
   async function handleSignOut() {
     try {
@@ -573,19 +585,16 @@ export default function Header() {
     <header className="sticky top-0 z-50 bg-card shadow-md">
       <div className="h-16 lg:h-20 max-w-7xl mx-auto px-4 flex items-center justify-between">
         <a href="/" className="header-logo flex items-center gap-3">
-          <div
-            className="w-10 h-10 lg:w-12 lg:h-12 rounded-full bg-primary flex items-center justify-center shrink-0 overflow-hidden"
-          >
+          <div className="w-10 h-10 lg:w-12 lg:h-12 rounded-full bg-primary flex items-center justify-center shrink-0 overflow-hidden">
             <img
               src="/favicon.svg"
               alt="Zoo logo"
               className="w-full h-full object-contain"
             />
           </div>
-          <span className="font-heading text-xl lg:text-2xl font-bold text-foreground tracking-tight">  
+          <span className="font-heading text-xl lg:text-2xl font-bold text-foreground tracking-tight">
             H-TOWN ZOOTOPIA
           </span>
-          
         </a>
 
         <div className="hidden lg:flex items-center gap-3" ref={avatarRef}>
@@ -600,12 +609,14 @@ export default function Header() {
               >
                 {getInitials(user.username)}
               </button>
+
               {avatarOpen && (
                 <div className="absolute right-0 top-full mt-2 w-56 rounded-lg bg-card border border-border shadow-lg py-2 z-50 flex flex-col overflow-visible">
                   <div className="px-4 py-2 border-b border-border shrink-0">
                     <p className="text-sm font-medium text-foreground truncate">{user.username}</p>
                     <p className="text-xs text-muted-foreground capitalize">{user.role}</p>
                   </div>
+
                   <div className="flex flex-col shrink-0">
                     <button
                       type="button"
@@ -615,6 +626,7 @@ export default function Header() {
                       <Settings size={16} className="shrink-0" aria-hidden />
                       <span>Settings</span>
                     </button>
+
                     <button
                       type="button"
                       onClick={handleSignOut}
@@ -707,7 +719,10 @@ export default function Header() {
 
       {mobileOpen && (
         <div className="lg:hidden bg-card border-t border-border shadow-lg">
-          <nav className="max-w-7xl mx-auto px-4 py-4 flex flex-col gap-4" aria-label="Mobile navigation">
+          <nav
+            className="max-w-7xl mx-auto px-4 py-4 flex flex-col gap-4"
+            aria-label="Mobile navigation"
+          >
             {navLinks.map((item) => (
               <div key={item.label} className="flex flex-col">
                 {item.href.startsWith('/') ? (
@@ -771,6 +786,7 @@ export default function Header() {
                       <p className="text-xs text-muted-foreground capitalize">{user.role}</p>
                     </div>
                   </div>
+
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
@@ -779,6 +795,7 @@ export default function Header() {
                     <Settings size={18} />
                     Settings
                   </button>
+
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
@@ -800,6 +817,7 @@ export default function Header() {
                   >
                     Sign in
                   </button>
+
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm bg-primary text-primary-foreground text-center hover:opacity-90"
@@ -826,7 +844,11 @@ export default function Header() {
         }}
         onSignInSuccess={(data) => setUser(data)}
       />
-      <SignUpModal isOpen={signUpOpen} onClose={() => setSignUpOpen(false)} />
+
+      <SignUpModal
+        isOpen={signUpOpen}
+        onClose={() => setSignUpOpen(false)}
+      />
     </header>
   )
 }
