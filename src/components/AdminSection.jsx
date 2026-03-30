@@ -1145,6 +1145,7 @@ export default function AdminSection({ showTitle = true }) {
           <label htmlFor="worker_role" className="text-sm font-medium text-foreground">Role</label>
           <select id="worker_role" name="role" className="border border-border rounded px-3 py-2 text-foreground bg-background">
             <option value="worker">Worker</option>
+            <option value="vet">Veterinarian</option>
             <option value="admin">Admin</option>
           </select>
         </div>
