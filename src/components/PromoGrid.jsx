@@ -1,3 +1,6 @@
+import { useState } from 'react'
+const [showMap, setShowMap] = useState(false)
+
 const promos = [
   {
     id: 1,
@@ -43,7 +46,7 @@ export default function PromoGrid() {
               onClick={(e) => {
               if (promo.id === 3) {
                 e.preventDefault()
-                window.open('/zoo-map.svg', '_blank')
+                setShowMap(true)
               }
             }}
               className="group relative aspect-[3/4] rounded-lg overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 block"
@@ -75,3 +78,38 @@ export default function PromoGrid() {
     </section>
   )
 }
+{showMap && (
+  <div
+    className="fixed inset-0 bg-black/60 flex items-center justify-center z-50"
+    onClick={() => setShowMap(false)} // click outside closes
+  >
+    <div
+      className="bg-white rounded-lg overflow-hidden shadow-lg relative max-w-4xl w-full h-[80vh]"
+      onClick={(e) => e.stopPropagation()} // prevent closing when clicking inside
+    >
+      {/* Close button */}
+      <button
+        className="absolute top-2 right-2 text-black text-xl"
+        onClick={() => setShowMap(false)}
+      >
+        ✕
+      </button>
+
+      {/* Map iframe */}
+      <iframe
+        src="/zootopia_map.png"
+        title="Zoo Map"
+        className="w-full h-full"
+      />
+
+      {/* Download button */}
+      <a
+        href="/zootopia_map.png"
+        download
+        className="absolute bottom-2 right-2 bg-black text-white px-3 py-1 rounded"
+      >
+        Download
+      </a>
+    </div>
+  </div>
+)}
