@@ -21,6 +21,13 @@ function formatDateTime(dateStr) {
   }
 }
 
+function formatAdditionalCost(value) {
+  if (value == null || value === '') return null
+  const n = Number(value)
+  if (Number.isNaN(n)) return String(value)
+  return n.toLocaleString(undefined, { style: 'currency', currency: 'USD' })
+}
+
 export default function EventDetailPage() {
   const { id } = useParams()
   const [event, setEvent] = useState(null)
@@ -108,6 +115,9 @@ export default function EventDetailPage() {
         </div>
         <div className="min-w-0">
           <h1 className="font-heading text-2xl font-bold text-foreground truncate">{event.name}</h1>
+          {event.enclosure_name ? (
+            <p className="text-muted-foreground">{event.enclosure_name}</p>
+          ) : null}
           <p className="text-muted-foreground">{formatDateTime(event.event_datetime) ?? '—'}</p>
         </div>
       </div>
@@ -120,11 +130,15 @@ export default function EventDetailPage() {
         <h2 className="font-heading text-lg font-semibold text-foreground mb-4">About</h2>
         <dl className="flex flex-col gap-4">
           <Field label="Date & time" value={formatDateTime(event.event_datetime)} />
-          <Field label="Duration" value={event.duration_minutes != null ? `${event.duration_minutes} min` : null} />
+          <Field
+            label="Duration"
+            value={event.duration_minutes != null ? `${event.duration_minutes} min` : null}
+          />
           <Field label="Enclosure" value={event.enclosure_name} />
+          <Field label="Max capacity" value={event.max_capacity != null ? String(event.max_capacity) : null} />
+          <Field label="Additional cost" value={formatAdditionalCost(event.additional_cost)} />
         </dl>
       </section>
     </div>
   )
 }
-

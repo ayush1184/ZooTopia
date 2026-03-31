@@ -122,10 +122,12 @@ export default function TicketDetailPage() {
                 : null
             }
           />
-          <Field label="Description" value={ticket.description?.trim() ? ticket.description : null} />
+          <Field
+            label="Description"
+            value={ticket.description?.trim() ? ticket.description : null}
+          />
         </dl>
       </section>
     </div>
   )
 }
-

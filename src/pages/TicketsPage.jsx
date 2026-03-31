@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { Ticket, CalendarDays } from 'lucide-react'
+import { Ticket, CalendarDays, Minus, Plus } from 'lucide-react'
+
+const MAX_QTY = 99
 
 function formatPriceUsd(value) {
   if (value == null || value === '') return '—'
@@ -13,6 +15,15 @@ export default function TicketsPage() {
   const [tickets, setTickets] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  /** ticket_id -> quantity (0–MAX_QTY) */
+  const [quantities, setQuantities] = useState({})
+
+  const qtyFor = (ticketId) => quantities[ticketId] ?? 0
+
+  function setQty(ticketId, next) {
+    const n = Math.max(0, Math.min(MAX_QTY, Math.floor(Number(next))))
+    setQuantities((prev) => ({ ...prev, [ticketId]: n }))
+  }
 
   useEffect(() => {
     let cancelled = false
@@ -75,38 +86,82 @@ export default function TicketsPage() {
         </div>
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {tickets.map((t) => (
-            <li key={t.ticket_id}>
-              <Link
-                to={`/tickets/${t.ticket_id}`}
-                className="block h-full bg-card border border-border rounded-lg p-5 hover:border-primary/50 hover:shadow-md transition-all group"
-              >
-                <div className="flex items-start gap-3">
-                  <div
-                    className="w-12 h-12 rounded-full bg-primary/15 flex items-center justify-center shrink-0 group-hover:bg-primary/25 transition-colors"
-                    aria-hidden
+          {tickets.map((t) => {
+            const q = qtyFor(t.ticket_id)
+            return (
+              <li key={t.ticket_id}>
+                <div className="flex h-full flex-col bg-card border border-border rounded-lg hover:border-primary/50 hover:shadow-md transition-all group">
+                  <Link
+                    to={`/tickets/${t.ticket_id}`}
+                    className="block flex-1 p-5 pb-4"
                   >
-                    <Ticket className="w-6 h-6 text-primary" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="font-heading text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
-                      {t.age_group}
-                    </h2>
-                    <p className="text-sm text-muted-foreground">{formatPriceUsd(t.price)}</p>
-                    <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <CalendarDays className="w-3.5 h-3.5 shrink-0" />
-                      <span>
-                        {t.valid_days != null ? `${t.valid_days} day${t.valid_days === 1 ? '' : 's'}` : '—'}
-                      </span>
+                    <div className="flex items-start gap-3">
+                      <div
+                        className="w-12 h-12 rounded-full bg-primary/15 flex items-center justify-center shrink-0 group-hover:bg-primary/25 transition-colors"
+                        aria-hidden
+                      >
+                        <Ticket className="w-6 h-6 text-primary" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h2 className="font-heading text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
+                          {t.age_group}
+                        </h2>
+                        <p className="text-sm text-muted-foreground">{formatPriceUsd(t.price)}</p>
+                        <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <CalendarDays className="w-3.5 h-3.5 shrink-0" />
+                          <span>
+                            {t.valid_days != null ? `${t.valid_days} day${t.valid_days === 1 ? '' : 's'}` : '—'}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-xs text-foreground/80 line-clamp-3">
+                          {t.description?.trim() ? t.description : '—'}
+                        </p>
+                      </div>
                     </div>
-                    <p className="mt-1.5 text-xs text-foreground/80 line-clamp-3">
-                      {t.description?.trim() ? t.description : '—'}
-                    </p>
+                  </Link>
+                  <div className="flex items-center justify-between gap-3 border-t border-border px-5 py-3">
+                    <span className="text-xs font-medium text-muted-foreground">Quantity</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-border bg-background text-foreground hover:bg-muted disabled:opacity-40"
+                        onClick={() => setQty(t.ticket_id, q - 1)}
+                        disabled={q <= 0}
+                        aria-label="Decrease quantity"
+                      >
+                        <Minus className="w-4 h-4" />
+                      </button>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        pattern="[0-9]*"
+                        className="h-8 w-10 rounded-sm border border-border bg-background text-center text-sm tabular-nums text-foreground"
+                        value={q}
+                        onChange={(e) => {
+                          const v = e.target.value.replace(/\D/g, '')
+                          if (v === '') {
+                            setQty(t.ticket_id, 0)
+                            return
+                          }
+                          setQty(t.ticket_id, Number(v))
+                        }}
+                        aria-label={`Quantity for ${t.age_group}`}
+                      />
+                      <button
+                        type="button"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-border bg-background text-foreground hover:bg-muted disabled:opacity-40"
+                        onClick={() => setQty(t.ticket_id, q + 1)}
+                        disabled={q >= MAX_QTY}
+                        aria-label="Increase quantity"
+                      >
+                        <Plus className="w-4 h-4" />
+                      </button>
+                    </div>
                   </div>
                 </div>
-              </Link>
-            </li>
-          ))}
+              </li>
+            )
+          })}
         </ul>
       )}
 
@@ -118,4 +173,3 @@ export default function TicketsPage() {
     </div>
   )
 }
-

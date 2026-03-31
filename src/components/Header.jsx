@@ -19,7 +19,7 @@ const navLinks = [
     href: '#visit',
     children: [
       { label: 'Plan Your Visit', href: '#visit' },
-      { label: 'Tickets', href: '#tickets' },
+      { label: 'Tickets', href: '/tickets' },
       { label: 'Hours & Information', href: '#hours' },
     ],
   },
@@ -55,12 +55,16 @@ const navLinks = [
   },
   {
     label: 'Events',
-    href: '#events',
+    href: '/events',
     children: [
-      { label: 'Upcoming Events', href: '#events' },
-      { label: 'Seasonal Events', href: '#seasonal-events' },
-      { label: 'Private Events', href: '#private-events' },
+      { label: 'Upcoming Events', href: '/events' },
+      { label: 'Seasonal Events', href: '/events' },
+      { label: 'Private Events', href: '/events' },
     ],
+  },
+  {
+    label: 'Gift Shop',
+    href: '/giftshops',
   },
   {
     label: 'Support',

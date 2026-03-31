@@ -12,6 +12,13 @@ function formatDateTime(dateStr) {
   }
 }
 
+function formatAdditionalCost(value) {
+  if (value == null || value === '') return null
+  const n = Number(value)
+  if (Number.isNaN(n)) return String(value)
+  return n.toLocaleString(undefined, { style: 'currency', currency: 'USD' })
+}
+
 export default function EventsPage() {
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
@@ -67,9 +74,9 @@ export default function EventsPage() {
 
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
-      <h1 className="font-heading text-3xl font-bold text-foreground mb-2">Events</h1>
+      <h1 className="font-heading text-3xl font-bold text-foreground mb-2">Zoo Events</h1>
       <p className="text-muted-foreground mb-8">
-        Explore upcoming programs and special moments. Click an event to learn more.
+        Special programs, feedings, and seasonal happenings. Click an event for details.
       </p>
 
       {events.length === 0 ? (
@@ -95,14 +102,22 @@ export default function EventsPage() {
                     <h2 className="font-heading text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
                       {ev.name}
                     </h2>
-                    <p className="text-sm text-muted-foreground mt-1">
+                    {ev.description ? (
+                      <p className="text-sm text-muted-foreground mt-1 line-clamp-3">{ev.description}</p>
+                    ) : null}
+                    <p className="text-sm text-muted-foreground mt-2">
                       {formatDateTime(ev.event_datetime) ?? '—'}
                     </p>
-                    <p className="mt-1.5 text-xs text-foreground/80 line-clamp-3">
-                      {ev.description?.trim() ? ev.description : '—'}
+                    <p className="mt-1.5 text-xs text-foreground/80">
+                      Duration:{' '}
+                      <span>{ev.duration_minutes != null ? `${ev.duration_minutes} min` : '—'}</span>
                     </p>
                     <p className="mt-1.5 text-xs text-foreground/80">
-                      Duration: <span>{ev.duration_minutes != null ? `${ev.duration_minutes} min` : '—'}</span>
+                      Max capacity: <span>{ev.max_capacity != null ? ev.max_capacity : '—'}</span>
+                    </p>
+                    <p className="mt-1.5 text-xs text-foreground/80">
+                      Additional cost:{' '}
+                      <span>{formatAdditionalCost(ev.additional_cost) ?? '—'}</span>
                     </p>
                   </div>
                 </div>
@@ -120,4 +135,3 @@ export default function EventsPage() {
     </div>
   )
 }
-
