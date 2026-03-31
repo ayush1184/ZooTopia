@@ -1,6 +1,39 @@
 import { useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import AdminSection from '../components/AdminSection'
+
+const USER_STORAGE_KEY = 'zootopia_user'
+
+// Extract YYYY-MM-DD from any date string without timezone shift
+function toDateInputValue(dateStr) {
+  if (!dateStr) return ''
+  const match = String(dateStr).match(/(\d{4})-(\d{2})-(\d{2})/)
+  if (match) return `${match[1]}-${match[2]}-${match[3]}`
+  const d = new Date(dateStr)
+  if (!isNaN(d.getTime())) {
+    const y = d.getFullYear()
+    const m = String(d.getMonth() + 1).padStart(2, '0')
+    const day = String(d.getDate()).padStart(2, '0')
+    return `${y}-${m}-${day}`
+  }
+  return ''
+}
+
+function formatDateDisplay(dateStr) {
+  if (!dateStr) return '—'
+  // Prefer YYYY-MM-DD match to avoid timezone shift
+  const match = String(dateStr).match(/(\d{4})-(\d{2})-(\d{2})/)
+  if (match) {
+    const d = new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
+    return d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+  }
+  // Fallback for any other parseable date string
+  const d = new Date(dateStr)
+  if (!isNaN(d.getTime())) {
+    return d.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })
+  }
+  return String(dateStr)
+}
 
 function Field({ label, value }) {
   return (
@@ -12,6 +45,7 @@ function Field({ label, value }) {
 }
 
 export default function SettingsPage() {
+  const navigate = useNavigate()
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
   const [unauthorized, setUnauthorized] = useState(false)
@@ -21,6 +55,17 @@ export default function SettingsPage() {
   const [workerTransactions, setWorkerTransactions] = useState([])
   const [workerTransactionsLoading, setWorkerTransactionsLoading] = useState(false)
   const [workerTransactionsError, setWorkerTransactionsError] = useState(null)
+
+  // Edit mode state
+  const [editing, setEditing] = useState(false)
+  const [editForm, setEditForm] = useState({})
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState(null)
+
+  // Delete state
+  const [deleteConfirm, setDeleteConfirm] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const [deleteError, setDeleteError] = useState(null)
 
   useEffect(() => {
     let cancelled = false
@@ -123,6 +168,74 @@ export default function SettingsPage() {
     }
   }, [profile])
 
+  function startEditing() {
+    setEditForm(
+      profile.type === 'customer'
+        ? {
+            first_name: profile.first_name ?? '',
+            last_name: profile.last_name ?? '',
+            email: profile.email ?? '',
+            phone: profile.phone ?? '',
+            date_of_birth: toDateInputValue(profile.date_of_birth),
+          }
+        : {}
+    )
+    setSaveError(null)
+    setEditing(true)
+  }
+
+  async function handleSave(e) {
+    e.preventDefault()
+    setSaving(true)
+    setSaveError(null)
+    try {
+      const res = await fetch('/api/me', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(editForm),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setSaveError(data.error || 'Save failed. Please try again.')
+        return
+      }
+      // Re-fetch profile to reflect updated values
+      const meRes = await fetch('/api/me', { credentials: 'include' })
+      if (meRes.ok) {
+        const meData = await meRes.json()
+        setProfile(meData)
+      }
+      setEditing(false)
+    } catch {
+      setSaveError('Unable to reach server. Please try again.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  async function handleDelete() {
+    setDeleting(true)
+    setDeleteError(null)
+    try {
+      const res = await fetch('/api/me', {
+        method: 'DELETE',
+        credentials: 'include',
+      })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        setDeleteError(data.error || 'Deletion failed. Please try again.')
+        return
+      }
+      localStorage.removeItem(USER_STORAGE_KEY)
+      navigate('/')
+    } catch {
+      setDeleteError('Unable to reach server. Please try again.')
+    } finally {
+      setDeleting(false)
+    }
+  }
+
   if (loading) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-12 flex justify-center">
@@ -156,6 +269,16 @@ export default function SettingsPage() {
       <div className="max-w-2xl mx-auto px-4 py-8">
         <h1 className="font-heading text-2xl font-bold text-foreground mb-2">Account settings</h1>
         <p className="text-muted-foreground capitalize">Account type: {profile.type}</p>
+        {String(profile.role ?? '').toLowerCase() === 'vet' && (
+          <div className="mt-4">
+            <Link
+              to="/vet-dashboard"
+              className="inline-flex items-center gap-2 font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
+            >
+              Open Vet Dashboard
+            </Link>
+          </div>
+        )}
         {String(profile.role ?? '').toLowerCase() === 'admin' && (
           <div className="mt-4">
             <AdminSection showTitle={false} />
@@ -165,29 +288,126 @@ export default function SettingsPage() {
 
       <div className="max-w-2xl mx-auto px-4 pb-8">
         <section className="bg-card border border-border rounded-lg p-6">
-          <h2 className="font-heading text-lg font-semibold text-foreground mb-4">Profile</h2>
-          <dl className="flex flex-col gap-4">
-            <Field label="Username" value={profile.username} />
-            <Field label="Role" value={profile.role} />
-            <Field label="First name" value={profile.first_name} />
-            <Field label="Last name" value={profile.last_name} />
-
-            {isCustomer ? (
-              <>
-                <Field label="Email" value={profile.email} />
-                <Field label="Phone" value={profile.phone} />
-                <Field label="Registration date" value={profile.registration_date} />
-                <Field label="Date of birth" value={profile.date_of_birth} />
-              </>
-            ) : (
-              <>
-                <Field label="Job role" value={profile.job_role} />
-                <Field label="Hire date" value={profile.hire_date} />
-                <Field label="Salary" value={profile.salary != null ? String(profile.salary) : null} />
-                <Field label="Phone" value={profile.phone} />
-              </>
+          <div className="flex items-center justify-between mb-4">
+            <h2 className="font-heading text-lg font-semibold text-foreground">Profile</h2>
+            {!editing && (
+              <button
+                type="button"
+                onClick={startEditing}
+                className="text-sm font-semibold text-primary hover:underline"
+              >
+                Edit
+              </button>
             )}
-          </dl>
+          </div>
+
+          {editing ? (
+            <form onSubmit={handleSave} className="flex flex-col gap-4">
+              {saveError && (
+                <p className="px-3 py-2 rounded-sm bg-red-50 text-red-700 text-sm" role="alert">
+                  {saveError}
+                </p>
+              )}
+
+              {isCustomer ? (
+                <>
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-1.5">First name</label>
+                      <input
+                        type="text"
+                        value={editForm.first_name}
+                        onChange={(e) => setEditForm((f) => ({ ...f, first_name: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-sm border border-border bg-background text-foreground focus:ring-2 focus:ring-ring focus:border-transparent"
+                        required
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-sm font-medium text-foreground mb-1.5">Last name</label>
+                      <input
+                        type="text"
+                        value={editForm.last_name}
+                        onChange={(e) => setEditForm((f) => ({ ...f, last_name: e.target.value }))}
+                        className="w-full px-3 py-2 rounded-sm border border-border bg-background text-foreground focus:ring-2 focus:ring-ring focus:border-transparent"
+                        required
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-foreground mb-1.5">Email</label>
+                    <input
+                      type="email"
+                      value={editForm.email}
+                      onChange={(e) => setEditForm((f) => ({ ...f, email: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-sm border border-border bg-background text-foreground focus:ring-2 focus:ring-ring focus:border-transparent"
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-foreground mb-1.5">Phone</label>
+                    <input
+                      type="tel"
+                      value={editForm.phone}
+                      onChange={(e) => setEditForm((f) => ({ ...f, phone: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-sm border border-border bg-background text-foreground focus:ring-2 focus:ring-ring focus:border-transparent"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-sm font-medium text-foreground mb-1.5">Date of birth</label>
+                    <input
+                      type="date"
+                      value={editForm.date_of_birth}
+                      onChange={(e) => setEditForm((f) => ({ ...f, date_of_birth: e.target.value }))}
+                      className="w-full px-3 py-2 rounded-sm border border-border bg-background text-foreground focus:ring-2 focus:ring-ring focus:border-transparent"
+                      required
+                    />
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">No editable fields for this account type.</p>
+              )}
+
+              <div className="flex gap-3 pt-2">
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:opacity-60 disabled:pointer-events-none"
+                >
+                  {saving ? 'Saving…' : 'Save changes'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditing(false)}
+                  disabled={saving}
+                  className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm border border-border text-foreground hover:bg-muted transition-colors disabled:opacity-60 disabled:pointer-events-none"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          ) : (
+            <dl className="flex flex-col gap-4">
+              <Field label="Username" value={profile.username} />
+              <Field label="Role" value={profile.role} />
+              <Field label="First name" value={profile.first_name} />
+              <Field label="Last name" value={profile.last_name} />
+
+              {isCustomer ? (
+                <>
+                  <Field label="Email" value={profile.email} />
+                  <Field label="Phone" value={profile.phone} />
+                  <Field label="Registration date" value={formatDateDisplay(profile.registration_date)} />
+                  <Field label="Date of birth" value={formatDateDisplay(profile.date_of_birth)} />
+                </>
+              ) : (
+                <>
+                  <Field label="Job role" value={profile.job_role} />
+                  <Field label="Hire date" value={profile.hire_date} />
+                  <Field label="Salary" value={profile.salary != null ? String(profile.salary) : null} />
+                </>
+              )}
+            </dl>
+          )}
         </section>
 
         {isCustomer && (
@@ -225,7 +445,7 @@ export default function SettingsPage() {
                         {m.membership_tier}
                       </p>
                       <p className="text-sm text-muted-foreground mt-1">
-                        Start date: {m.start_date ? String(m.start_date) : '—'}
+                        Start date: {formatDateDisplay(m.start_date)}
                       </p>
                       <p className="text-sm text-muted-foreground mt-1">
                         Price:{' '}
@@ -274,6 +494,55 @@ export default function SettingsPage() {
                 ) : null}
               </div>
             </div>
+          </section>
+        )}
+
+        {isCustomer && (
+          <section className="bg-card border border-border rounded-lg p-6 mt-6">
+            <h2 className="font-heading text-lg font-semibold text-foreground mb-2">Danger zone</h2>
+            <p className="text-sm text-muted-foreground mb-4">
+              Permanently deactivate your account. This cannot be undone.
+            </p>
+
+            {deleteError && (
+              <p className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 text-sm" role="alert">
+                {deleteError}
+              </p>
+            )}
+
+            {deleteConfirm ? (
+              <div className="flex flex-col gap-3">
+                <p className="text-sm font-medium text-foreground">
+                  Are you sure? Your account will be deactivated and you will be signed out.
+                </p>
+                <div className="flex gap-3">
+                  <button
+                    type="button"
+                    onClick={handleDelete}
+                    disabled={deleting}
+                    className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm bg-red-600 text-white hover:bg-red-700 transition-colors disabled:opacity-60 disabled:pointer-events-none"
+                  >
+                    {deleting ? 'Deleting…' : 'Yes, delete my account'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setDeleteConfirm(false); setDeleteError(null) }}
+                    disabled={deleting}
+                    className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm border border-border text-foreground hover:bg-muted transition-colors disabled:opacity-60 disabled:pointer-events-none"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setDeleteConfirm(true)}
+                className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm border border-red-300 text-red-600 hover:bg-red-50 transition-colors"
+              >
+                Delete account
+              </button>
+            )}
           </section>
         )}
 

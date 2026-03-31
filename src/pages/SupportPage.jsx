@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom'
 import { HeartHandshake, Gem, PhoneCall, PawPrint, Users, ShieldCheck } from 'lucide-react'
 
 export default function SupportPage() {
@@ -21,32 +22,38 @@ export default function SupportPage() {
 
       <section className="max-w-7xl mx-auto px-4 py-10 md:py-12">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-          <article className="rounded-lg border border-border bg-card p-6 shadow-sm">
-            <HeartHandshake className="text-primary mb-4" size={22} />
-            <h2 className="font-heading text-xl font-bold mb-3">Donate</h2>
-            <p className="text-muted-foreground leading-7">
-              Donations help fund animal care, nutrition, habitat improvements, veterinary
-              support, and enrichment programs that keep our animals healthy and engaged.
-            </p>
-          </article>
+          <Link to="/donate" className="block">
+            <article className="h-full rounded-lg border border-border bg-card p-6 shadow-sm hover:shadow-md hover:scale-[1.02] transition cursor-pointer">
+              <HeartHandshake className="text-primary mb-4" size={22} />
+              <h2 className="font-heading text-xl font-bold mb-3">Donate</h2>
+              <p className="text-muted-foreground leading-7">
+                Donations help fund animal care, nutrition, habitat improvements, veterinary
+                support, and enrichment programs that keep our animals healthy and engaged.
+              </p>
+            </article>
+          </Link>
 
-          <article className="rounded-lg border border-border bg-card p-6 shadow-sm">
-            <Gem className="text-primary mb-4" size={22} />
-            <h2 className="font-heading text-xl font-bold mb-3">Membership</h2>
-            <p className="text-muted-foreground leading-7">
-              Membership is a great way to stay connected to the zoo while enjoying repeat
-              visits and helping support ongoing operations and educational experiences.
-            </p>
-          </article>
+          <Link to="/membership" className="block">
+            <article className="h-full rounded-lg border border-border bg-card p-6 shadow-sm hover:shadow-md hover:scale-[1.02] transition cursor-pointer">
+              <Gem className="text-primary mb-4" size={22} />
+              <h2 className="font-heading text-xl font-bold mb-3">Membership</h2>
+              <p className="text-muted-foreground leading-7">
+                Membership is a great way to stay connected to the zoo while enjoying repeat
+                visits and helping support ongoing operations and educational experiences.
+              </p>
+            </article>
+          </Link>
 
-          <article className="rounded-lg border border-border bg-card p-6 shadow-sm">
-            <PhoneCall className="text-primary mb-4" size={22} />
-            <h2 className="font-heading text-xl font-bold mb-3">Contact Us</h2>
-            <p className="text-muted-foreground leading-7">
-              Reach out with questions about donations, memberships, partnerships, school
-              programs, or general visitor support. We are here to help.
-            </p>
-          </article>
+          <Link to="/contact" className="block">
+            <article className="h-full rounded-lg border border-border bg-card p-6 shadow-sm hover:shadow-md hover:scale-[1.02] transition cursor-pointer">
+              <PhoneCall className="text-primary mb-4" size={22} />
+              <h2 className="font-heading text-xl font-bold mb-3">Contact Us</h2>
+              <p className="text-muted-foreground leading-7">
+                Reach out with questions about donations, memberships, partnerships, school
+                programs, or general visitor support. We are here to help.
+              </p>
+            </article>
+          </Link>
         </div>
       </section>
 

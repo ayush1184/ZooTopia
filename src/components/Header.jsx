@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { Menu, X, LogOut, Settings } from 'lucide-react'
+import { Menu, X, LogOut, Settings, Stethoscope } from 'lucide-react'
 
 const USER_STORAGE_KEY = 'zootopia_user'
 
@@ -20,17 +20,12 @@ const navLinks = [
     children: [
       { label: 'Plan Your Visit', href: '/visit' },
       { label: 'Tickets', href: '/visit' },
-      { label: 'Hours & Information', href: '/visit' },
     ],
   },
   {
     label: 'Animals',
     href: '/animals',
-    children: [
-      { label: 'All Animals', href: '/animals' },
-      { label: 'Featured Species', href: '/animals' },
-      { label: 'Animal Encounters', href: '/animals' },
-    ],
+    
   },
   {
     label: 'Enclosures',
@@ -44,33 +39,17 @@ const navLinks = [
     label: 'Gift Shops',
     href: '/giftshops',
   },
+  
   {
-    label: 'Experiences',
-    href: '#experiences',
-    children: [
-      { label: 'Keeper Talks', href: '#experiences' },
-      { label: 'Behind the Scenes', href: '#behind-the-scenes' },
-      { label: 'Family Activities', href: '#family-activities' },
-    ],
-  },
-  {
-    label: 'Events',
-    href: '#events',
-    children: [
-      { label: 'Upcoming Events', href: '#events' },
-      { label: 'Seasonal Events', href: '#seasonal-events' },
-      { label: 'Private Events', href: '#private-events' },
-    ],
-  },
-  {
-    label: 'Support',
-    href: '/support',
-    children: [
-      { label: 'Donate', href: '/support' },
-      { label: 'Membership', href: '/support' },
-      { label: 'Contact Us', href: '/support' },
-    ],
-  },
+  label: 'Support',
+  href: '/support',
+  children: [
+    { label: 'Donate', href: '/donate' },
+    { label: 'Membership', href: '/membership' },
+    { label: 'Contact Us', href: '/contact' },
+  ],
+},
+
 ]
 
 function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
@@ -299,7 +278,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
   )
 }
 
-function SignUpModal({ isOpen, onClose }) {
+function SignUpModal({ isOpen, onClose, onSignUpSuccess }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
 
@@ -337,6 +316,7 @@ function SignUpModal({ isOpen, onClose }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        credentials: 'include',
       })
 
       const data = await res.json().catch(() => ({}))
@@ -347,6 +327,7 @@ function SignUpModal({ isOpen, onClose }) {
       }
 
       form.reset()
+      onSignUpSuccess?.(data)
       onClose()
     } catch {
       setError('Unable to reach server. Please try again.')
@@ -618,6 +599,16 @@ export default function Header() {
                   </div>
 
                   <div className="flex flex-col shrink-0">
+                    {user.role === 'vet' && (
+                      <button
+                        type="button"
+                        onClick={() => { setAvatarOpen(false); navigate('/vet-dashboard') }}
+                        className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-foreground hover:bg-muted transition-colors"
+                      >
+                        <Stethoscope size={16} className="shrink-0" aria-hidden />
+                        <span>Vet Dashboard</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleOpenSettings}
@@ -786,7 +777,16 @@ export default function Header() {
                       <p className="text-xs text-muted-foreground capitalize">{user.role}</p>
                     </div>
                   </div>
-
+                  {user.role === 'vet' && (
+                    <button
+                      type="button"
+                      className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
+                      onClick={() => { setMobileOpen(false); navigate('/vet-dashboard') }}
+                    >
+                      <Stethoscope size={18} />
+                      Vet Dashboard
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"

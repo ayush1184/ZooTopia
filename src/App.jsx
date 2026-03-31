@@ -16,6 +16,10 @@ import GiftShopPage from './pages/GiftShopPage'
 import FoodStandPage from './pages/FoodStandPage'
 import TransactionsPage from './pages/TransactionsPage'
 import WorkerTransactionsPage from './pages/WorkerTransactionsPage'
+import VetDashboard from './pages/VetDashboard'
+import MembershipPage from './pages/MembershipPage'
+import DonatePage from './pages/DonatePage'
+import ContactPage from './pages/ContactPage'
 
 function App() {
   return (
@@ -50,6 +54,10 @@ function App() {
           <Route path="/worker-transaction" element={<WorkerTransactionsPage />} />
           <Route path="/support" element={<SupportPage />} />
           <Route path="/visit" element={<VisitPage />} />
+          <Route path="/vet-dashboard" element={<VetDashboard />} />
+          <Route path="/membership" element={<MembershipPage />} />
+          <Route path="/donate" element={<DonatePage />} />
+          <Route path="/contact" element={<ContactPage />} />
         </Routes>
       </main>
       <Footer />
