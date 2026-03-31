@@ -663,7 +663,7 @@ async function handleMe(req) {
     if (session.worker_id != null) {
       const [rows] = await conn.execute(
         `SELECT w.first_name, w.last_name, w.role AS job_role, w.hire_date, w.salary
-         FROM Worker w WHERE w.worker_id = ?`,
+         FROM Worker w WHERE w.worker_id = ? AND w.is_active = 1`,
         [session.worker_id],
       );
       if (rows.length === 0) {
@@ -881,6 +881,7 @@ async function listAnimals() {
               e.name AS enclosure_name, e.location_zone
        FROM Animal a
        JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
+       WHERE a.is_active = 1 AND e.is_active = 1
        ORDER BY a.common_name, a.name`,
     );
     return { data: rows, status: 200 };
@@ -903,7 +904,7 @@ async function getAnimal(animalId) {
               e.name AS enclosure_name, e.enclosure_type, e.location_zone, e.capacity
        FROM Animal a
        JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
-       WHERE a.animal_id = ?`,
+       WHERE a.animal_id = ? AND a.is_active = 1 AND e.is_active = 1`,
       [animalId],
     );
     if (rows.length === 0) {
@@ -924,6 +925,7 @@ async function listEnclosures() {
     const [rows] = await conn.execute(
       `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone
        FROM Enclosure
+       WHERE is_active = 1
        ORDER BY name`,
     );
     return { data: rows, status: 200 };
@@ -941,6 +943,7 @@ async function listGiftShops() {
     const [rows] = await conn.execute(
       `SELECT gift_shop_id, name, location, opening_time, closing_time
        FROM GiftShop
+       WHERE is_active = 1
        ORDER BY name`,
     );
     return { data: rows, status: 200 };
@@ -958,6 +961,7 @@ async function listFoodStands() {
     const [rows] = await conn.execute(
       `SELECT food_stand_id, name, location, opening_time, closing_time
        FROM FoodStand
+       WHERE is_active = 1
        ORDER BY name`,
     );
     return { data: rows, status: 200 };
@@ -1027,7 +1031,7 @@ async function createTransaction(req) {
   try {
     await conn.beginTransaction();
 
-    const [workers] = await conn.execute('SELECT worker_id FROM Worker LIMIT 1');
+    const [workers] = await conn.execute('SELECT worker_id FROM Worker WHERE is_active = 1 LIMIT 1');
     if (!workers.length) {
       await conn.rollback();
       return { data: { error: 'No staff available to process transaction' }, status: 503 };
@@ -1047,7 +1051,7 @@ async function createTransaction(req) {
 
     if (venue_type === 'gift_shop') {
       const [venues] = await conn.execute(
-        'SELECT gift_shop_id FROM GiftShop WHERE gift_shop_id = ?',
+        'SELECT gift_shop_id FROM GiftShop WHERE gift_shop_id = ? AND is_active = 1',
         [venue_id],
       );
       if (!venues.length) {
@@ -1056,7 +1060,7 @@ async function createTransaction(req) {
       }
     } else {
       const [venues] = await conn.execute(
-        'SELECT food_stand_id FROM FoodStand WHERE food_stand_id = ?',
+        'SELECT food_stand_id FROM FoodStand WHERE food_stand_id = ? AND is_active = 1',
         [venue_id],
       );
       if (!venues.length) {
@@ -1284,7 +1288,7 @@ async function getEnclosure(enclosureId) {
     const [enclosureRows] = await conn.execute(
       `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost
        FROM Enclosure
-       WHERE enclosure_id = ?`,
+       WHERE enclosure_id = ? AND is_active = 1`,
       [enclosureId],
     );
 
@@ -1296,7 +1300,7 @@ async function getEnclosure(enclosureId) {
       `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
               a.common_name AS species_name, a.scientific_name
        FROM Animal a
-       WHERE a.enclosure_id = ?
+       WHERE a.enclosure_id = ? AND a.is_active = 1
        ORDER BY a.common_name, a.name`,
       [enclosureId],
     );
@@ -1304,7 +1308,7 @@ async function getEnclosure(enclosureId) {
     const [events] = await conn.execute(
       `SELECT event_id, name, description, event_datetime, duration_minutes
        FROM Event
-       WHERE enclosure_id = ?
+       WHERE enclosure_id = ? AND is_active = 1
        ORDER BY event_datetime`,
       [enclosureId],
     );
@@ -1504,7 +1508,7 @@ async function adminUpdateSpecies(req, speciesId) {
 
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT species_id FROM species WHERE species_id = ?', [speciesId]);
+    const [existing] = await conn.execute('SELECT species_id FROM species WHERE species_id = ? AND is_active = 1', [speciesId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Species not found' }, status: 404 };
     }
@@ -1546,7 +1550,7 @@ async function adminUpdateEnclosure(req, enclosureId) {
 
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ?', [enclosureId]);
+    const [existing] = await conn.execute('SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1', [enclosureId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Enclosure not found' }, status: 404 };
     }
@@ -1587,7 +1591,7 @@ async function adminUpdateTicketType(req, ticketTypeId) {
 
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT ticket_type_id FROM ticket_type WHERE ticket_type_id = ?', [ticketTypeId]);
+    const [existing] = await conn.execute('SELECT ticket_type_id FROM ticket_type WHERE ticket_type_id = ? AND is_active = 1', [ticketTypeId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Ticket type not found' }, status: 404 };
     }
@@ -1626,7 +1630,7 @@ async function adminUpdateMembershipType(req, membershipTypeId) {
 
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT membership_type_id FROM membership_type WHERE membership_type_id = ?', [membershipTypeId]);
+    const [existing] = await conn.execute('SELECT membership_type_id FROM membership_type WHERE membership_type_id = ? AND is_active = 1', [membershipTypeId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Membership type not found' }, status: 404 };
     }
@@ -1665,9 +1669,16 @@ async function adminUpdateAnimal(req, animalId) {
 
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT animal_id FROM Animal WHERE animal_id = ?', [animalId]);
+    const [existing] = await conn.execute('SELECT animal_id FROM Animal WHERE animal_id = ? AND is_active = 1', [animalId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Animal not found' }, status: 404 };
+    }
+    const [enclosureRows] = await conn.execute(
+      'SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1',
+      [Number(enclosure_id)],
+    );
+    if (!Array.isArray(enclosureRows) || enclosureRows.length === 0) {
+      return { data: { error: 'Enclosure not found' }, status: 404 };
     }
     await conn.execute(
       `UPDATE Animal
@@ -1708,9 +1719,16 @@ async function adminUpdateEvent(req, eventId) {
 
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT event_id FROM Event WHERE event_id = ?', [eventId]);
+    const [existing] = await conn.execute('SELECT event_id FROM Event WHERE event_id = ? AND is_active = 1', [eventId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Event not found' }, status: 404 };
+    }
+    const [enclosureRows] = await conn.execute(
+      'SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1',
+      [Number(enclosure_id)],
+    );
+    if (!Array.isArray(enclosureRows) || enclosureRows.length === 0) {
+      return { data: { error: 'Enclosure not found' }, status: 404 };
     }
     await conn.execute(
       `UPDATE Event
@@ -1748,7 +1766,7 @@ async function adminUpdateGiftShop(req, giftShopId) {
 
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT gift_shop_id FROM GiftShop WHERE gift_shop_id = ?', [giftShopId]);
+    const [existing] = await conn.execute('SELECT gift_shop_id FROM GiftShop WHERE gift_shop_id = ? AND is_active = 1', [giftShopId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Gift shop not found' }, status: 404 };
     }
@@ -1787,7 +1805,7 @@ async function adminUpdateFoodStand(req, foodStandId) {
 
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT food_stand_id FROM FoodStand WHERE food_stand_id = ?', [foodStandId]);
+    const [existing] = await conn.execute('SELECT food_stand_id FROM FoodStand WHERE food_stand_id = ? AND is_active = 1', [foodStandId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Food stand not found' }, status: 404 };
     }
@@ -1827,7 +1845,7 @@ async function adminUpdateWorker(req, workerId) {
   const jobRole = role === 'admin' ? 'admin' : role === 'vet' ? 'vet' : 'worker';
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT worker_id FROM Worker WHERE worker_id = ?', [workerId]);
+    const [existing] = await conn.execute('SELECT worker_id FROM Worker WHERE worker_id = ? AND is_active = 1', [workerId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Worker not found' }, status: 404 };
     }
@@ -1873,15 +1891,15 @@ async function adminDeleteSpecies(speciesId) {
   }
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT species_id FROM species WHERE species_id = ?', [speciesId]);
+    const [existing] = await conn.execute('SELECT species_id FROM species WHERE species_id = ? AND is_active = 1', [speciesId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Species not found' }, status: 404 };
     }
-    await conn.execute('DELETE FROM species WHERE species_id = ?', [speciesId]);
+    await conn.execute('UPDATE species SET is_active = 0 WHERE species_id = ?', [speciesId]);
     return { data: { success: true }, status: 200 };
   } catch (err) {
     console.error('adminDeleteSpecies:', err);
-    return { data: { error: 'Failed to delete species' }, status: 500 };
+    return { data: { error: 'Failed to deactivate species' }, status: 500 };
   } finally {
     conn.release();
   }
@@ -1893,18 +1911,30 @@ async function adminDeleteEnclosure(enclosureId) {
   }
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ?', [enclosureId]);
+    const [existing] = await conn.execute('SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1', [enclosureId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Enclosure not found' }, status: 404 };
     }
-    await conn.execute('DELETE FROM Enclosure WHERE enclosure_id = ?', [enclosureId]);
+    const [[animalRefs]] = await conn.execute(
+      'SELECT COUNT(*) AS cnt FROM Animal WHERE enclosure_id = ? AND is_active = 1',
+      [enclosureId],
+    );
+    const [[eventRefs]] = await conn.execute(
+      'SELECT COUNT(*) AS cnt FROM Event WHERE enclosure_id = ? AND is_active = 1',
+      [enclosureId],
+    );
+    const [[workerRefs]] = await conn.execute(
+      'SELECT COUNT(*) AS cnt FROM Worker WHERE enclosure_id = ? AND is_active = 1',
+      [enclosureId],
+    );
+    if (animalRefs.cnt > 0 || eventRefs.cnt > 0 || workerRefs.cnt > 0) {
+      return { data: { error: 'Cannot deactivate enclosure: it has active animals/workers/events assigned.' }, status: 409 };
+    }
+    await conn.execute('UPDATE Enclosure SET is_active = 0 WHERE enclosure_id = ?', [enclosureId]);
     return { data: { success: true }, status: 200 };
   } catch (err) {
-    if (isFkConstraintError(err)) {
-      return { data: { error: 'Cannot delete enclosure: it is referenced by animals/workers/events.' }, status: 409 };
-    }
     console.error('adminDeleteEnclosure:', err);
-    return { data: { error: 'Failed to delete enclosure' }, status: 500 };
+    return { data: { error: 'Failed to deactivate enclosure' }, status: 500 };
   } finally {
     conn.release();
   }
@@ -1914,7 +1944,7 @@ async function adminListTicketTypes() {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
-      'SELECT ticket_type_id, name, price, valid_days, description FROM ticket_type ORDER BY name',
+      'SELECT ticket_type_id, name, price, valid_days, description FROM ticket_type WHERE is_active = 1 ORDER BY name',
     );
     return { data: rows, status: 200 };
   } catch (err) {
@@ -1931,15 +1961,15 @@ async function adminDeleteTicketType(ticketTypeId) {
   }
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT ticket_type_id FROM ticket_type WHERE ticket_type_id = ?', [ticketTypeId]);
+    const [existing] = await conn.execute('SELECT ticket_type_id FROM ticket_type WHERE ticket_type_id = ? AND is_active = 1', [ticketTypeId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Ticket type not found' }, status: 404 };
     }
-    await conn.execute('DELETE FROM ticket_type WHERE ticket_type_id = ?', [ticketTypeId]);
+    await conn.execute('UPDATE ticket_type SET is_active = 0 WHERE ticket_type_id = ?', [ticketTypeId]);
     return { data: { success: true }, status: 200 };
   } catch (err) {
     console.error('adminDeleteTicketType:', err);
-    return { data: { error: 'Failed to delete ticket type' }, status: 500 };
+    return { data: { error: 'Failed to deactivate ticket type' }, status: 500 };
   } finally {
     conn.release();
   }
@@ -1949,7 +1979,7 @@ async function adminListMembershipTypes() {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
-      'SELECT membership_type_id, name, price, duration_months, benefits FROM membership_type ORDER BY name',
+      'SELECT membership_type_id, name, price, duration_months, benefits FROM membership_type WHERE is_active = 1 ORDER BY name',
     );
     return { data: rows, status: 200 };
   } catch (err) {
@@ -1966,15 +1996,15 @@ async function adminDeleteMembershipType(membershipTypeId) {
   }
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT membership_type_id FROM membership_type WHERE membership_type_id = ?', [membershipTypeId]);
+    const [existing] = await conn.execute('SELECT membership_type_id FROM membership_type WHERE membership_type_id = ? AND is_active = 1', [membershipTypeId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Membership type not found' }, status: 404 };
     }
-    await conn.execute('DELETE FROM membership_type WHERE membership_type_id = ?', [membershipTypeId]);
+    await conn.execute('UPDATE membership_type SET is_active = 0 WHERE membership_type_id = ?', [membershipTypeId]);
     return { data: { success: true }, status: 200 };
   } catch (err) {
     console.error('adminDeleteMembershipType:', err);
-    return { data: { error: 'Failed to delete membership type' }, status: 500 };
+    return { data: { error: 'Failed to deactivate membership type' }, status: 500 };
   } finally {
     conn.release();
   }
@@ -1987,6 +2017,7 @@ async function adminListEvents() {
       `SELECT ev.event_id, ev.name, ev.description, ev.event_datetime, ev.duration_minutes, ev.enclosure_id, e.name AS enclosure_name
        FROM Event ev
        JOIN Enclosure e ON e.enclosure_id = ev.enclosure_id
+       WHERE ev.is_active = 1 AND e.is_active = 1
        ORDER BY ev.event_datetime DESC, ev.event_id DESC`,
     );
     return { data: rows, status: 200 };
@@ -2004,15 +2035,15 @@ async function adminDeleteEvent(eventId) {
   }
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT event_id FROM Event WHERE event_id = ?', [eventId]);
+    const [existing] = await conn.execute('SELECT event_id FROM Event WHERE event_id = ? AND is_active = 1', [eventId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Event not found' }, status: 404 };
     }
-    await conn.execute('DELETE FROM Event WHERE event_id = ?', [eventId]);
+    await conn.execute('UPDATE Event SET is_active = 0 WHERE event_id = ?', [eventId]);
     return { data: { success: true }, status: 200 };
   } catch (err) {
     console.error('adminDeleteEvent:', err);
-    return { data: { error: 'Failed to delete event' }, status: 500 };
+    return { data: { error: 'Failed to deactivate event' }, status: 500 };
   } finally {
     conn.release();
   }
@@ -2022,7 +2053,7 @@ async function adminListGiftShops() {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
-      'SELECT gift_shop_id, name, location, opening_time, closing_time FROM GiftShop ORDER BY name',
+      'SELECT gift_shop_id, name, location, opening_time, closing_time FROM GiftShop WHERE is_active = 1 ORDER BY name',
     );
     return { data: rows, status: 200 };
   } catch (err) {
@@ -2039,15 +2070,15 @@ async function adminDeleteGiftShop(giftShopId) {
   }
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT gift_shop_id FROM GiftShop WHERE gift_shop_id = ?', [giftShopId]);
+    const [existing] = await conn.execute('SELECT gift_shop_id FROM GiftShop WHERE gift_shop_id = ? AND is_active = 1', [giftShopId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Gift shop not found' }, status: 404 };
     }
-    await conn.execute('DELETE FROM GiftShop WHERE gift_shop_id = ?', [giftShopId]);
+    await conn.execute('UPDATE GiftShop SET is_active = 0 WHERE gift_shop_id = ?', [giftShopId]);
     return { data: { success: true }, status: 200 };
   } catch (err) {
     console.error('adminDeleteGiftShop:', err);
-    return { data: { error: 'Failed to delete gift shop' }, status: 500 };
+    return { data: { error: 'Failed to deactivate gift shop' }, status: 500 };
   } finally {
     conn.release();
   }
@@ -2057,7 +2088,7 @@ async function adminListFoodStands() {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
-      'SELECT food_stand_id, name, location, opening_time, closing_time FROM FoodStand ORDER BY name',
+      'SELECT food_stand_id, name, location, opening_time, closing_time FROM FoodStand WHERE is_active = 1 ORDER BY name',
     );
     return { data: rows, status: 200 };
   } catch (err) {
@@ -2074,15 +2105,15 @@ async function adminDeleteFoodStand(foodStandId) {
   }
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT food_stand_id FROM FoodStand WHERE food_stand_id = ?', [foodStandId]);
+    const [existing] = await conn.execute('SELECT food_stand_id FROM FoodStand WHERE food_stand_id = ? AND is_active = 1', [foodStandId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Food stand not found' }, status: 404 };
     }
-    await conn.execute('DELETE FROM FoodStand WHERE food_stand_id = ?', [foodStandId]);
+    await conn.execute('UPDATE FoodStand SET is_active = 0 WHERE food_stand_id = ?', [foodStandId]);
     return { data: { success: true }, status: 200 };
   } catch (err) {
     console.error('adminDeleteFoodStand:', err);
-    return { data: { error: 'Failed to delete food stand' }, status: 500 };
+    return { data: { error: 'Failed to deactivate food stand' }, status: 500 };
   } finally {
     conn.release();
   }
@@ -2095,7 +2126,8 @@ async function adminListWorkers() {
       `SELECT w.worker_id, w.first_name, w.last_name, w.role, w.hire_date, w.salary,
               ua.email, ua.username
        FROM Worker w
-       LEFT JOIN UserAccount ua ON ua.worker_id = w.worker_id
+       LEFT JOIN UserAccount ua ON ua.worker_id = w.worker_id AND ua.is_active = 1
+       WHERE w.is_active = 1
        ORDER BY w.last_name, w.first_name`,
     );
     return { data: rows, status: 200 };
@@ -2113,20 +2145,22 @@ async function adminDeleteWorker(workerId) {
   }
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT worker_id FROM Worker WHERE worker_id = ?', [workerId]);
+    const [existing] = await conn.execute('SELECT worker_id FROM Worker WHERE worker_id = ? AND is_active = 1', [workerId]);
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Worker not found' }, status: 404 };
     }
-    // UserAccount has FK to Worker with ON DELETE SET NULL, so delete is allowed.
-    // Other tables may restrict deletion; report FK error clearly.
-    await conn.execute('DELETE FROM Worker WHERE worker_id = ?', [workerId]);
+    await conn.beginTransaction();
+    await conn.execute('UPDATE Worker SET is_active = 0 WHERE worker_id = ?', [workerId]);
+    await conn.execute('UPDATE UserAccount SET is_active = 0 WHERE worker_id = ?', [workerId]);
+    await conn.commit();
+    for (const [sid, s] of sessions.entries()) {
+      if (s?.worker_id === workerId) sessions.delete(sid);
+    }
     return { data: { success: true }, status: 200 };
   } catch (err) {
-    if (isFkConstraintError(err)) {
-      return { data: { error: 'Cannot delete worker: it is referenced by other records (transactions/vet records/feeding schedules).' }, status: 409 };
-    }
+    try { await conn.rollback(); } catch {}
     console.error('adminDeleteWorker:', err);
-    return { data: { error: 'Failed to delete worker' }, status: 500 };
+    return { data: { error: 'Failed to deactivate worker' }, status: 500 };
   } finally {
     conn.release();
   }
@@ -2140,6 +2174,7 @@ async function adminListAnimals() {
               a.enclosure_id, e.name AS enclosure_name
        FROM Animal a
        JOIN Enclosure e ON e.enclosure_id = a.enclosure_id
+       WHERE a.is_active = 1 AND e.is_active = 1
        ORDER BY a.name`,
     );
     return { data: rows, status: 200 };
@@ -2158,20 +2193,24 @@ async function adminDeleteAnimal(animalId) {
   const conn = await pool.getConnection();
   try {
     const [existing] = await conn.execute(
-      'SELECT animal_id FROM Animal WHERE animal_id = ?',
+      'SELECT animal_id, enclosure_id FROM Animal WHERE animal_id = ? AND is_active = 1',
       [animalId],
     );
     if (!Array.isArray(existing) || existing.length === 0) {
       return { data: { error: 'Animal not found' }, status: 404 };
     }
-
-    // ON DELETE CASCADE from VetRecord/FeedingSchedule will clean dependent rows.
-    // The enclosure occupancy trigger runs on Animal DELETE.
-    await conn.execute('DELETE FROM Animal WHERE animal_id = ?', [animalId]);
+    await conn.beginTransaction();
+    await conn.execute('UPDATE Animal SET is_active = 0 WHERE animal_id = ?', [animalId]);
+    await conn.execute(
+      'UPDATE Enclosure SET current_occupancy = GREATEST(current_occupancy - 1, 0) WHERE enclosure_id = ?',
+      [existing[0].enclosure_id],
+    );
+    await conn.commit();
     return { data: { success: true }, status: 200 };
   } catch (err) {
+    try { await conn.rollback(); } catch {}
     console.error('adminDeleteAnimal:', err);
-    return { data: { error: 'Failed to delete animal' }, status: 500 };
+    return { data: { error: 'Failed to deactivate animal' }, status: 500 };
   } finally {
     conn.release();
   }
@@ -2181,7 +2220,7 @@ async function adminListSpecies() {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
-      'SELECT species_id, common_name, scientific_name, conservation_status, diet_type FROM species ORDER BY common_name',
+      'SELECT species_id, common_name, scientific_name, conservation_status, diet_type FROM species WHERE is_active = 1 ORDER BY common_name',
     );
     return { data: rows, status: 200 };
   } catch (err) {
@@ -2234,7 +2273,7 @@ async function adminListEnclosures() {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
-      'SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost FROM Enclosure ORDER BY name',
+      'SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost FROM Enclosure WHERE is_active = 1 ORDER BY name',
     );
     return { data: rows, status: 200 };
   } finally {
@@ -2320,6 +2359,13 @@ async function adminCreateAnimal(req) {
   }
   const conn = await pool.getConnection();
   try {
+    const [enclosureRows] = await conn.execute(
+      'SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1',
+      [Number(enclosure_id)],
+    );
+    if (!Array.isArray(enclosureRows) || enclosureRows.length === 0) {
+      return { data: { error: 'Enclosure not found' }, status: 404 };
+    }
     const [r] = await conn.execute(
       `INSERT INTO Animal (enclosure_id, common_name, scientific_name, name, birth_date, sex, health_status, weight)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2370,6 +2416,13 @@ async function adminCreateEvent(req) {
   if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(eventDt)) eventDt += ':00';
   const conn = await pool.getConnection();
   try {
+    const [enclosureRows] = await conn.execute(
+      'SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1',
+      [Number(enclosure_id)],
+    );
+    if (!Array.isArray(enclosureRows) || enclosureRows.length === 0) {
+      return { data: { error: 'Enclosure not found' }, status: 404 };
+    }
     const [r] = await conn.execute(
       `INSERT INTO Event (enclosure_id, name, description, event_datetime, duration_minutes)
        VALUES (?, ?, ?, ?, ?)`,
@@ -2650,6 +2703,7 @@ async function vetListAnimals() {
               (SELECT MAX(vr2.visit_date) FROM VetRecord vr2 WHERE vr2.animal_id = a.animal_id) AS last_vet_visit
        FROM Animal a
        JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
+       WHERE a.is_active = 1 AND e.is_active = 1
        ORDER BY a.common_name, a.name`,
     );
     return {
@@ -2675,8 +2729,10 @@ async function vetGetAnimalRecords(animalId) {
       `SELECT vr.vet_record_id, vr.visit_date, vr.diagnosis, vr.treatment, vr.notes, vr.cost,
               w.first_name, w.last_name
        FROM VetRecord vr
-       LEFT JOIN Worker w ON vr.worker_id = w.worker_id
+       LEFT JOIN Worker w ON vr.worker_id = w.worker_id AND w.is_active = 1
+       JOIN Animal a ON a.animal_id = vr.animal_id
        WHERE vr.animal_id = ?
+         AND a.is_active = 1
        ORDER BY vr.visit_date DESC`,
       [animalId],
     );
@@ -2705,6 +2761,13 @@ async function vetCreateRecord(req, animalId, workerId) {
   }
   const conn = await pool.getConnection();
   try {
+    const [animals] = await conn.execute(
+      'SELECT animal_id FROM Animal WHERE animal_id = ? AND is_active = 1',
+      [animalId],
+    );
+    if (!Array.isArray(animals) || animals.length === 0) {
+      return { data: { error: 'Animal not found' }, status: 404 };
+    }
     const [r] = await conn.execute(
       `INSERT INTO VetRecord (animal_id, worker_id, visit_date, diagnosis, treatment, notes, cost)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
@@ -2788,7 +2851,7 @@ async function vetUpdateAnimalHealth(req, animalId) {
   const conn = await pool.getConnection();
   try {
     const [r] = await conn.execute(
-      'UPDATE Animal SET health_status = ? WHERE animal_id = ?',
+      'UPDATE Animal SET health_status = ? WHERE animal_id = ? AND is_active = 1',
       [String(health_status).trim(), animalId],
     );
     if (r.affectedRows === 0) return { data: { error: 'Animal not found' }, status: 404 };
@@ -2810,7 +2873,8 @@ async function vetListFeedingSchedules() {
               w.first_name, w.last_name
        FROM FeedingSchedule fs
        JOIN Animal a ON fs.animal_id = a.animal_id
-       LEFT JOIN Worker w ON fs.worker_id = w.worker_id
+       LEFT JOIN Worker w ON fs.worker_id = w.worker_id AND w.is_active = 1
+       WHERE a.is_active = 1
        ORDER BY a.name, fs.feeding_time`,
     );
     return { data: rows, status: 200 };
@@ -2838,6 +2902,13 @@ async function vetCreateFeedingSchedule(req, workerId) {
   }
   const conn = await pool.getConnection();
   try {
+    const [animals] = await conn.execute(
+      'SELECT animal_id FROM Animal WHERE animal_id = ? AND is_active = 1',
+      [Number(animal_id)],
+    );
+    if (!Array.isArray(animals) || animals.length === 0) {
+      return { data: { error: 'Animal not found' }, status: 404 };
+    }
     const [r] = await conn.execute(
       `INSERT INTO FeedingSchedule (animal_id, worker_id, feeding_time, food_type, quantity, frequency)
        VALUES (?, ?, ?, ?, ?, ?)`,

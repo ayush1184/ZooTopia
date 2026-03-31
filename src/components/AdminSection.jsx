@@ -180,15 +180,15 @@ const ADMIN_EDIT_ACTIONS = [
 ]
 
 const ADMIN_REMOVE_ACTIONS = [
-  { id: 'species-remove', label: 'Remove Species' },
-  { id: 'enclosure-remove', label: 'Remove Enclosure' },
-  { id: 'animal-remove', label: 'Remove Animal' },
-  { id: 'event-remove', label: 'Remove Event' },
-  { id: 'ticket-type-remove', label: 'Remove Ticket Type' },
-  { id: 'membership-type-remove', label: 'Remove Membership Type' },
-  { id: 'gift-shop-remove', label: 'Remove Gift Shop' },
-  { id: 'food-stand-remove', label: 'Remove Food Stand' },
-  { id: 'worker-remove', label: 'Remove Worker' },
+  { id: 'species-remove', label: 'Deactivate Species' },
+  { id: 'enclosure-remove', label: 'Deactivate Enclosure' },
+  { id: 'animal-remove', label: 'Deactivate Animal' },
+  { id: 'event-remove', label: 'Deactivate Event' },
+  { id: 'ticket-type-remove', label: 'Deactivate Ticket Type' },
+  { id: 'membership-type-remove', label: 'Deactivate Membership Type' },
+  { id: 'gift-shop-remove', label: 'Deactivate Gift Shop' },
+  { id: 'food-stand-remove', label: 'Deactivate Food Stand' },
+  { id: 'worker-remove', label: 'Deactivate Worker' },
 ]
 
 export default function AdminSection({ showTitle = true }) {
@@ -567,7 +567,7 @@ export default function AdminSection({ showTitle = true }) {
               aria-haspopup="true"
             >
               <Trash2 size={18} aria-hidden />
-              Remove
+              Deactivate
               <ChevronDown size={16} className={`transition-transform ${removeDropdownOpen ? 'rotate-180' : ''}`} aria-hidden />
             </button>
             {removeDropdownOpen && (
@@ -1268,18 +1268,18 @@ export default function AdminSection({ showTitle = true }) {
       <AddModal
         isOpen={openModal === 'animal-remove'}
         onClose={() => setOpenModal(null)}
-        title="Remove Animal"
+        title="Deactivate Animal"
         onSuccess={reloadOptions}
-        submitLabel="Remove"
-        successText="Removed successfully."
+        submitLabel="Deactivate"
+        successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
           const form = e.target
           const animalId = form.animal_id?.value
-          if (!animalId) return { error: 'Select an animal to remove.' }
+          if (!animalId) return { error: 'Select an animal to deactivate.' }
           const res = await api(`/api/admin/animals/${animalId}`, { method: 'DELETE' })
           const data = await res.json().catch(() => ({}))
-          if (!res.ok) return { error: data.error || 'Failed to delete animal' }
+          if (!res.ok) return { error: data.error || 'Failed to deactivate animal' }
           return null
         }}
       >
@@ -1294,7 +1294,7 @@ export default function AdminSection({ showTitle = true }) {
         />
         {animals.length === 0 && (
           <p className="text-sm text-amber-700 dark:text-amber-400">
-            No animals found to remove.
+            No animals found to deactivate.
           </p>
         )}
       </AddModal>
@@ -1302,62 +1302,62 @@ export default function AdminSection({ showTitle = true }) {
       <AddModal
         isOpen={openModal === 'species-remove'}
         onClose={() => setOpenModal(null)}
-        title="Remove Species"
+        title="Deactivate Species"
         onSuccess={reloadOptions}
-        submitLabel="Remove"
-        successText="Removed successfully."
+        submitLabel="Deactivate"
+        successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
           const form = e.target
           const id = form.species_id?.value
-          if (!id) return { error: 'Select a species to remove.' }
+          if (!id) return { error: 'Select a species to deactivate.' }
           const res = await api(`/api/admin/species/${id}`, { method: 'DELETE' })
           const data = await res.json().catch(() => ({}))
-          if (!res.ok) return { error: data.error || 'Failed to delete species' }
+          if (!res.ok) return { error: data.error || 'Failed to deactivate species' }
           return null
         }}
       >
         <Select label="Species" name="species_id" required options={species} valueKey="species_id" labelKey="common_name" />
-        {species.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No species found to remove.</p>}
+        {species.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No species found to deactivate.</p>}
       </AddModal>
 
       <AddModal
         isOpen={openModal === 'enclosure-remove'}
         onClose={() => setOpenModal(null)}
-        title="Remove Enclosure"
+        title="Deactivate Enclosure"
         onSuccess={reloadOptions}
-        submitLabel="Remove"
-        successText="Removed successfully."
+        submitLabel="Deactivate"
+        successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
           const form = e.target
           const id = form.enclosure_id?.value
-          if (!id) return { error: 'Select an enclosure to remove.' }
+          if (!id) return { error: 'Select an enclosure to deactivate.' }
           const res = await api(`/api/admin/enclosures/${id}`, { method: 'DELETE' })
           const data = await res.json().catch(() => ({}))
-          if (!res.ok) return { error: data.error || 'Failed to delete enclosure' }
+          if (!res.ok) return { error: data.error || 'Failed to deactivate enclosure' }
           return null
         }}
       >
         <Select label="Enclosure" name="enclosure_id" required options={enclosures} valueKey="enclosure_id" labelKey="name" />
-        <p className="text-xs text-muted-foreground">Note: enclosures with animals/events/workers cannot be removed.</p>
+        <p className="text-xs text-muted-foreground">Note: enclosures with active animals/events/workers cannot be deactivated.</p>
       </AddModal>
 
       <AddModal
         isOpen={openModal === 'event-remove'}
         onClose={() => setOpenModal(null)}
-        title="Remove Event"
+        title="Deactivate Event"
         onSuccess={reloadOptions}
-        submitLabel="Remove"
-        successText="Removed successfully."
+        submitLabel="Deactivate"
+        successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
           const form = e.target
           const id = form.event_id?.value
-          if (!id) return { error: 'Select an event to remove.' }
+          if (!id) return { error: 'Select an event to deactivate.' }
           const res = await api(`/api/admin/events/${id}`, { method: 'DELETE' })
           const data = await res.json().catch(() => ({}))
-          if (!res.ok) return { error: data.error || 'Failed to delete event' }
+          if (!res.ok) return { error: data.error || 'Failed to deactivate event' }
           return null
         }}
       >
@@ -1370,24 +1370,24 @@ export default function AdminSection({ showTitle = true }) {
             name: `${ev.name} (ID ${ev.event_id}) — ${ev.enclosure_name || 'Unknown enclosure'}`,
           }))}
         />
-        {events.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No events found to remove.</p>}
+        {events.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No events found to deactivate.</p>}
       </AddModal>
 
       <AddModal
         isOpen={openModal === 'ticket-type-remove'}
         onClose={() => setOpenModal(null)}
-        title="Remove Ticket Type"
+        title="Deactivate Ticket Type"
         onSuccess={reloadOptions}
-        submitLabel="Remove"
-        successText="Removed successfully."
+        submitLabel="Deactivate"
+        successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
           const form = e.target
           const id = form.ticket_type_id?.value
-          if (!id) return { error: 'Select a ticket type to remove.' }
+          if (!id) return { error: 'Select a ticket type to deactivate.' }
           const res = await api(`/api/admin/ticket-types/${id}`, { method: 'DELETE' })
           const data = await res.json().catch(() => ({}))
-          if (!res.ok) return { error: data.error || 'Failed to delete ticket type' }
+          if (!res.ok) return { error: data.error || 'Failed to deactivate ticket type' }
           return null
         }}
       >
@@ -1400,24 +1400,24 @@ export default function AdminSection({ showTitle = true }) {
             name: `${t.name} (ID ${t.ticket_type_id})`,
           }))}
         />
-        {ticketTypes.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No ticket types found to remove.</p>}
+        {ticketTypes.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No ticket types found to deactivate.</p>}
       </AddModal>
 
       <AddModal
         isOpen={openModal === 'membership-type-remove'}
         onClose={() => setOpenModal(null)}
-        title="Remove Membership Type"
+        title="Deactivate Membership Type"
         onSuccess={reloadOptions}
-        submitLabel="Remove"
-        successText="Removed successfully."
+        submitLabel="Deactivate"
+        successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
           const form = e.target
           const id = form.membership_type_id?.value
-          if (!id) return { error: 'Select a membership type to remove.' }
+          if (!id) return { error: 'Select a membership type to deactivate.' }
           const res = await api(`/api/admin/membership-types/${id}`, { method: 'DELETE' })
           const data = await res.json().catch(() => ({}))
-          if (!res.ok) return { error: data.error || 'Failed to delete membership type' }
+          if (!res.ok) return { error: data.error || 'Failed to deactivate membership type' }
           return null
         }}
       >
@@ -1430,24 +1430,24 @@ export default function AdminSection({ showTitle = true }) {
             name: `${m.name} (ID ${m.membership_type_id})`,
           }))}
         />
-        {membershipTypes.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No membership types found to remove.</p>}
+        {membershipTypes.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No membership types found to deactivate.</p>}
       </AddModal>
 
       <AddModal
         isOpen={openModal === 'gift-shop-remove'}
         onClose={() => setOpenModal(null)}
-        title="Remove Gift Shop"
+        title="Deactivate Gift Shop"
         onSuccess={reloadOptions}
-        submitLabel="Remove"
-        successText="Removed successfully."
+        submitLabel="Deactivate"
+        successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
           const form = e.target
           const id = form.gift_shop_id?.value
-          if (!id) return { error: 'Select a gift shop to remove.' }
+          if (!id) return { error: 'Select a gift shop to deactivate.' }
           const res = await api(`/api/admin/gift-shops/${id}`, { method: 'DELETE' })
           const data = await res.json().catch(() => ({}))
-          if (!res.ok) return { error: data.error || 'Failed to delete gift shop' }
+          if (!res.ok) return { error: data.error || 'Failed to deactivate gift shop' }
           return null
         }}
       >
@@ -1460,24 +1460,24 @@ export default function AdminSection({ showTitle = true }) {
             name: `${g.name} (ID ${g.gift_shop_id})`,
           }))}
         />
-        {giftShops.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No gift shops found to remove.</p>}
+        {giftShops.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No gift shops found to deactivate.</p>}
       </AddModal>
 
       <AddModal
         isOpen={openModal === 'food-stand-remove'}
         onClose={() => setOpenModal(null)}
-        title="Remove Food Stand"
+        title="Deactivate Food Stand"
         onSuccess={reloadOptions}
-        submitLabel="Remove"
-        successText="Removed successfully."
+        submitLabel="Deactivate"
+        successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
           const form = e.target
           const id = form.food_stand_id?.value
-          if (!id) return { error: 'Select a food stand to remove.' }
+          if (!id) return { error: 'Select a food stand to deactivate.' }
           const res = await api(`/api/admin/food-stands/${id}`, { method: 'DELETE' })
           const data = await res.json().catch(() => ({}))
-          if (!res.ok) return { error: data.error || 'Failed to delete food stand' }
+          if (!res.ok) return { error: data.error || 'Failed to deactivate food stand' }
           return null
         }}
       >
@@ -1490,24 +1490,24 @@ export default function AdminSection({ showTitle = true }) {
             name: `${f.name} (ID ${f.food_stand_id})`,
           }))}
         />
-        {foodStands.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No food stands found to remove.</p>}
+        {foodStands.length === 0 && <p className="text-sm text-amber-700 dark:text-amber-400">No food stands found to deactivate.</p>}
       </AddModal>
 
       <AddModal
         isOpen={openModal === 'worker-remove'}
         onClose={() => setOpenModal(null)}
-        title="Remove Worker"
+        title="Deactivate Worker"
         onSuccess={reloadOptions}
-        submitLabel="Remove"
-        successText="Removed successfully."
+        submitLabel="Deactivate"
+        successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
           const form = e.target
           const id = form.worker_id?.value
-          if (!id) return { error: 'Select a worker to remove.' }
+          if (!id) return { error: 'Select a worker to deactivate.' }
           const res = await api(`/api/admin/workers/${id}`, { method: 'DELETE' })
           const data = await res.json().catch(() => ({}))
-          if (!res.ok) return { error: data.error || 'Failed to delete worker' }
+          if (!res.ok) return { error: data.error || 'Failed to deactivate worker' }
           return null
         }}
       >
@@ -1520,7 +1520,7 @@ export default function AdminSection({ showTitle = true }) {
             name: `${w.first_name} ${w.last_name} (ID ${w.worker_id}) — ${w.role}`,
           }))}
         />
-        <p className="text-xs text-muted-foreground">Note: workers referenced by transactions/vet records/feeding schedules may not be removable.</p>
+        <p className="text-xs text-muted-foreground">Deactivated workers keep historical references and cannot sign in.</p>
       </AddModal>
 
       <AddModal

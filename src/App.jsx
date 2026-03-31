@@ -19,22 +19,23 @@ import VetDashboard from './pages/VetDashboard'
 import AdminReportsPage from './pages/AdminReportsPage'
 
 function App() {
+  const homeElement = (
+    <>
+      <HeroBanner/>
+      <ZooHoursBar/>
+      <LiveDisplays/>
+      <PromoGrid/>
+    </>
+  )
+
   return (
     <div className="min-h-screen bg-background">
       <Header />
       <main>
         <Routes>
-          <Route
-            path="/"
-            element={
-              <>
-                <HeroBanner/>
-                <ZooHoursBar/>
-                <LiveDisplays/>
-                <PromoGrid/>
-              </>
-            }
-          />
+          <Route path="/" element={homeElement} />
+          <Route path="/signin" element={homeElement} />
+          <Route path="/signup" element={homeElement} />
           <Route path="/visit" element={<VisitPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/animals" element={<AnimalsPage />} />

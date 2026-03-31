@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate, Link } from 'react-router-dom'
+import { useNavigate, useLocation, Link } from 'react-router-dom'
 import { Menu, X, LogOut, Settings, Stethoscope, BarChart3 } from 'lucide-react'
 
 const USER_STORAGE_KEY = 'zootopia_user'
+const AUTH_CHANGED_EVENT = 'zootopia-auth-changed'
 
 function getInitials(username) {
   if (!username || !username.length) return '?'
@@ -449,6 +450,7 @@ function SignUpModal({ isOpen, onClose, onSignUpSuccess }) {
 
 export default function Header() {
   const navigate = useNavigate()
+  const location = useLocation()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [signInOpen, setSignInOpen] = useState(false)
   const [signUpOpen, setSignUpOpen] = useState(false)
@@ -466,7 +468,43 @@ export default function Header() {
   useEffect(() => {
     if (user) localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user))
     else localStorage.removeItem(USER_STORAGE_KEY)
+    window.dispatchEvent(new Event(AUTH_CHANGED_EVENT))
   }, [user])
+
+  useEffect(() => {
+    const syncUserFromStorage = () => {
+      const usersEqual = (a, b) => JSON.stringify(a) === JSON.stringify(b)
+      try {
+        const s = localStorage.getItem(USER_STORAGE_KEY)
+        const nextUser = s ? JSON.parse(s) : null
+        setUser((prevUser) => (usersEqual(prevUser, nextUser) ? prevUser : nextUser))
+      } catch {
+        setUser((prevUser) => (prevUser == null ? prevUser : null))
+      }
+    }
+    window.addEventListener('storage', syncUserFromStorage)
+    window.addEventListener(AUTH_CHANGED_EVENT, syncUserFromStorage)
+    return () => {
+      window.removeEventListener('storage', syncUserFromStorage)
+      window.removeEventListener(AUTH_CHANGED_EVENT, syncUserFromStorage)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (user) return
+    if (location.pathname === '/signin') {
+      setSignUpOpen(false)
+      setSignInOpen(true)
+      return
+    }
+    if (location.pathname === '/signup') {
+      setSignInOpen(false)
+      setSignUpOpen(true)
+      return
+    }
+    setSignInOpen(false)
+    setSignUpOpen(false)
+  }, [location.pathname, user])
 
   useEffect(() => {
     if (!avatarOpen) return
@@ -779,11 +817,34 @@ export default function Header() {
 
       <SignInModal
         isOpen={signInOpen}
-        onClose={() => setSignInOpen(false)}
-        onOpenSignUp={() => { setSignInOpen(false); setSignUpOpen(true) }}
-        onSignInSuccess={(data) => setUser(data)}
+        onClose={() => {
+          setSignInOpen(false)
+          if (location.pathname === '/signin') navigate('/')
+        }}
+        onOpenSignUp={() => {
+          setSignInOpen(false)
+          if (location.pathname === '/signin') {
+            navigate('/signup')
+          } else {
+            setSignUpOpen(true)
+          }
+        }}
+        onSignInSuccess={(data) => {
+          setUser(data)
+          if (location.pathname === '/signin' || location.pathname === '/signup') navigate('/')
+        }}
       />
-      <SignUpModal isOpen={signUpOpen} onClose={() => setSignUpOpen(false)} onSignUpSuccess={(data) => setUser(data)} />
+      <SignUpModal
+        isOpen={signUpOpen}
+        onClose={() => {
+          setSignUpOpen(false)
+          if (location.pathname === '/signup') navigate('/')
+        }}
+        onSignUpSuccess={(data) => {
+          setUser(data)
+          if (location.pathname === '/signin' || location.pathname === '/signup') navigate('/')
+        }}
+      />
     </header>
   )
 }
