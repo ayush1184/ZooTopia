@@ -10,6 +10,10 @@ import AnimalsPage from './pages/AnimalsPage'
 import AnimalDetailPage from './pages/AnimalDetailPage'
 import EnclosuresPage from './pages/EnclosuresPage'
 import EnclosureDetailPage from './pages/EnclosureDetailPage'
+import EventsPage from './pages/EventsPage'
+import EventDetailPage from './pages/EventDetailPage'
+import TicketsPage from './pages/TicketsPage'
+import TicketDetailPage from './pages/TicketDetailPage'
 import GiftShopPage from './pages/GiftShopPage'
 import FoodStandPage from './pages/FoodStandPage'
 import TransactionsPage from './pages/TransactionsPage'
@@ -36,6 +40,10 @@ function App() {
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/animals" element={<AnimalsPage />} />
           <Route path="/animals/:id" element={<AnimalDetailPage />} />
+          <Route path="/events" element={<EventsPage />} />
+          <Route path="/events/:id" element={<EventDetailPage />} />
+          <Route path="/tickets" element={<TicketsPage />} />
+          <Route path="/tickets/:id" element={<TicketDetailPage />} />
           <Route path="/enclosures" element={<EnclosuresPage />} />
           <Route path="/enclosures/:id" element={<EnclosureDetailPage />} />
           <Route path="/enclosure" element={<EnclosuresPage />} />

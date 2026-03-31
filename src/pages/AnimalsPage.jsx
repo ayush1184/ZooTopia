@@ -67,40 +67,58 @@ export default function AnimalsPage() {
           No animals are listed yet. Check back soon.
         </div>
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {animals.map((a) => (
-            <li key={a.animal_id}>
-              <Link
-                to={`/animals/${a.animal_id}`}
-                className="block h-full bg-card border border-border rounded-lg p-5 hover:border-primary/50 hover:shadow-md transition-all group"
-              >
-                <div className="flex items-start gap-3">
-                  <div
-                    className="w-12 h-12 rounded-full bg-primary/15 flex items-center justify-center shrink-0 group-hover:bg-primary/25 transition-colors"
-                    aria-hidden
-                  >
-                    <PawPrint className="w-6 h-6 text-primary" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="font-heading text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
-                      {a.name}
-                    </h2>
-                    <p className="text-sm text-muted-foreground">{a.species_name}</p>
-                    <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <MapPin className="w-3.5 h-3.5 shrink-0" />
-                      <span>{a.enclosure_name}</span>
-                    </div>
-                    {a.health_status && (
-                      <p className="mt-1.5 text-xs text-foreground/80">
-                        Health: <span className="capitalize">{a.health_status}</span>
-                      </p>
-                    )}
-                  </div>
-                </div>
-              </Link>
-            </li>
-          ))}
-        </ul>
+        <div className="space-y-8">
+          {Object.entries(
+            animals.reduce((acc, a) => {
+              const key = a.enclosure_name || 'Unknown enclosure'
+              acc[key] = acc[key] || []
+              acc[key].push(a)
+              return acc
+            }, {}),
+          )
+            .sort(([a], [b]) => a.localeCompare(b))
+            .map(([enclosureName, enclosureAnimals]) => (
+              <section key={enclosureName}>
+                <h2 className="font-heading text-xl font-bold text-foreground mb-4">
+                  {enclosureName}
+                </h2>
+                <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {enclosureAnimals.map((a) => (
+                    <li key={a.animal_id}>
+                      <Link
+                        to={`/animals/${a.animal_id}`}
+                        className="block h-full bg-card border border-border rounded-lg p-5 hover:border-primary/50 hover:shadow-md transition-all group"
+                      >
+                        <div className="flex items-start gap-3">
+                          <div
+                            className="w-12 h-12 rounded-full bg-primary/15 flex items-center justify-center shrink-0 group-hover:bg-primary/25 transition-colors"
+                            aria-hidden
+                          >
+                            <PawPrint className="w-6 h-6 text-primary" />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <h2 className="font-heading text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
+                              {a.name}
+                            </h2>
+                            <p className="text-sm text-muted-foreground">{a.species_name}</p>
+                            <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <MapPin className="w-3.5 h-3.5 shrink-0" />
+                              <span>{a.enclosure_name}</span>
+                            </div>
+                            {a.health_status && (
+                              <p className="mt-1.5 text-xs text-foreground/80">
+                                Health: <span className="capitalize">{a.health_status}</span>
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+        </div>
       )}
 
       <div className="mt-8">
