@@ -7,6 +7,8 @@ import PromoGrid from './components/PromoGrid'
 import Footer from './components/Footer'
 import SettingsPage from './pages/SettingsPage'
 import AnimalsPage from './pages/AnimalsPage'
+import FeaturedSpeciesPage from './pages/FeaturedSpeciesPage'
+import AnimalEncountersPage from './pages/AnimalEncountersPage'
 import AnimalDetailPage from './pages/AnimalDetailPage'
 import EnclosuresPage from './pages/EnclosuresPage'
 import EnclosureDetailPage from './pages/EnclosureDetailPage'
@@ -39,6 +41,8 @@ function App() {
             }
           />
           <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/animals/featured" element={<FeaturedSpeciesPage />} />
+          <Route path="/animals/encounters" element={<AnimalEncountersPage />} />
           <Route path="/animals" element={<AnimalsPage />} />
           <Route path="/animals/:id" element={<AnimalDetailPage />} />
           <Route path="/events" element={<EventsPage />} />

@@ -28,8 +28,8 @@ const navLinks = [
     href: '/animals',
     children: [
       { label: 'All Animals', href: '/animals' },
-      { label: 'Featured Species', href: '#featured-animals' },
-      { label: 'Animal Encounters', href: '#animal-encounters' },
+      { label: 'Featured Species', href: '/animals/featured' },
+      { label: 'Animal Encounters', href: '/animals/encounters' },
     ],
   },
   {
