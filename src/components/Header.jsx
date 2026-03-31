@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, Link } from 'react-router-dom'
-import { Menu, X, LogOut, Settings, Stethoscope } from 'lucide-react'
+import { Menu, X, LogOut, Settings, Stethoscope, BarChart3 } from 'lucide-react'
 
 const USER_STORAGE_KEY = 'zootopia_user'
 
@@ -16,21 +16,16 @@ function getInitials(username) {
 const navLinks = [
   {
     label: 'Visit',
-    href: '#visit',
+    href: '/visit',
     children: [
-      { label: 'Plan Your Visit', href: '#visit' },
-      { label: 'Tickets', href: '#tickets' },
-      { label: 'Hours & Information', href: '#hours' },
+      { label: 'Plan Your Visit', href: '/visit' },
+      { label: 'Tickets', href: '/visit#tickets' },
+      { label: 'Membership', href: '/visit#membership' },
     ],
   },
   {
     label: 'Animals',
     href: '/animals',
-    children: [
-      { label: 'All Animals', href: '/animals' },
-      { label: 'Featured Species', href: '#featured-animals' },
-      { label: 'Animal Encounters', href: '#animal-encounters' },
-    ],
   },
   {
     label: 'Enclosures',
@@ -45,30 +40,16 @@ const navLinks = [
     href: '/giftshops',
   },
   {
-    label: 'Experiences',
-    href: '#experiences',
-    children: [
-      { label: 'Keeper Talks', href: '#experiences' },
-      { label: 'Behind the Scenes', href: '#behind-the-scenes' },
-      { label: 'Family Activities', href: '#family-activities' },
-    ],
-  },
-  {
     label: 'Events',
     href: '#events',
-    children: [
-      { label: 'Upcoming Events', href: '#events' },
-      { label: 'Seasonal Events', href: '#seasonal-events' },
-      { label: 'Private Events', href: '#private-events' },
-    ],
   },
   {
     label: 'Support',
     href: '#support',
     children: [
       { label: 'Donate', href: '#donate' },
-      { label: 'Membership', href: '#membership' },
-      { label: 'Contact Us', href: '#contact' },
+      { label: 'Hours & Information', href: '/visit#hours' },
+      { label: 'Contact Us', href: '/visit#contact' },
     ],
   },
 ]
@@ -562,6 +543,16 @@ export default function Header() {
                         <span>Vet Dashboard</span>
                       </button>
                     )}
+                    {user.role === 'admin' && (
+                      <button
+                        type="button"
+                        onClick={() => { setAvatarOpen(false); navigate('/admin/reports') }}
+                        className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-foreground hover:bg-muted transition-colors"
+                      >
+                        <BarChart3 size={16} className="shrink-0" aria-hidden />
+                        <span>Admin Reports</span>
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleOpenSettings}
@@ -734,6 +725,16 @@ export default function Header() {
                     >
                       <Stethoscope size={18} />
                       Vet Dashboard
+                    </button>
+                  )}
+                  {user.role === 'admin' && (
+                    <button
+                      type="button"
+                      className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
+                      onClick={() => { setMobileOpen(false); navigate('/admin/reports') }}
+                    >
+                      <BarChart3 size={18} />
+                      Admin Reports
                     </button>
                   )}
                   <button

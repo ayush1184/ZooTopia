@@ -1,8 +1,31 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
+import { Link } from 'react-router-dom'
 import { X, Plus, Trash2, ChevronDown, BarChart3 } from 'lucide-react'
 
 const api = (path, options = {}) =>
   fetch(path, { ...options, credentials: 'include' })
+
+function dateOnly(value) {
+  if (!value) return ''
+  const s = String(value)
+  const m = s.match(/(\d{4})-(\d{2})-(\d{2})/)
+  return m ? `${m[1]}-${m[2]}-${m[3]}` : ''
+}
+
+function timeHHMM(value) {
+  if (!value) return ''
+  const s = String(value).trim()
+  const m = s.match(/(\d{2}):(\d{2})/)
+  return m ? `${m[1]}:${m[2]}` : ''
+}
+
+function datetimeLocalValue(value) {
+  if (!value) return ''
+  const s = String(value).trim()
+  // Accept either "YYYY-MM-DDTHH:MM", "YYYY-MM-DD HH:MM:SS", or ISO strings.
+  const m = s.match(/(\d{4}-\d{2}-\d{2})[T\s](\d{2}):(\d{2})/)
+  return m ? `${m[1]}T${m[2]}:${m[3]}` : ''
+}
 
 function AddModal({ isOpen, onClose, title, children, onSubmit, onSuccess, submitLabel = 'Add', successText = 'Saved successfully.', submitClassName }) {
   const [submitting, setSubmitting] = useState(false)
@@ -132,76 +155,6 @@ function Select({ label, name, required, options, valueKey = 'id', labelKey = 'n
   )
 }
 
-function ReportModal({ isOpen, onClose, title, loading, error, columns, rows }) {
-  if (!isOpen) return null
-
-  return (
-    <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4"
-      aria-modal="true"
-      role="dialog"
-      aria-labelledby="admin-report-title"
-    >
-      <div
-        className="absolute inset-0 bg-black/50"
-        onClick={onClose}
-        aria-hidden="true"
-      />
-      <div className="relative w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-lg bg-card shadow-xl border border-border p-6">
-        <div className="flex items-center justify-between mb-4">
-          <h2 id="admin-report-title" className="font-heading text-xl font-bold text-foreground">
-            {title}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
-            aria-label="Close"
-          >
-            <X size={20} />
-          </button>
-        </div>
-
-        {loading ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
-            Loading report…
-          </div>
-        ) : error ? (
-          <p className="text-sm text-red-600 dark:text-red-400">{error}</p>
-        ) : !rows || rows.length === 0 ? (
-          <p className="text-sm text-muted-foreground">No rows returned.</p>
-        ) : (
-          <div className="overflow-x-auto border border-border rounded-sm">
-            <table className="min-w-full text-sm">
-              <thead className="bg-muted/40">
-                <tr>
-                  {columns.map((c) => (
-                    <th key={c} className="text-left px-3 py-2 font-semibold text-foreground whitespace-nowrap">
-                      {c}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((r, idx) => (
-                  <tr key={idx} className="border-t border-border">
-                    {columns.map((c) => (
-                      <td key={c} className="px-3 py-2 text-foreground/90 whitespace-nowrap">
-                        {r?.[c] == null ? '—' : String(r[c])}
-                      </td>
-                    ))}
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
 const ADMIN_ADD_ACTIONS = [
   { id: 'worker', label: 'Add Worker' },
   { id: 'species', label: 'Add Species' },
@@ -212,6 +165,18 @@ const ADMIN_ADD_ACTIONS = [
   { id: 'membership-type', label: 'Add Membership Type' },
   { id: 'gift-shop', label: 'Add Gift Shop' },
   { id: 'food-stand', label: 'Add Food Stand' },
+]
+
+const ADMIN_EDIT_ACTIONS = [
+  { id: 'species-edit', label: 'Edit Species' },
+  { id: 'enclosure-edit', label: 'Edit Enclosure' },
+  { id: 'animal-edit', label: 'Edit Animal' },
+  { id: 'event-edit', label: 'Edit Event' },
+  { id: 'ticket-type-edit', label: 'Edit Ticket Type' },
+  { id: 'membership-type-edit', label: 'Edit Membership Type' },
+  { id: 'gift-shop-edit', label: 'Edit Gift Shop' },
+  { id: 'food-stand-edit', label: 'Edit Food Stand' },
+  { id: 'worker-edit', label: 'Edit Worker' },
 ]
 
 const ADMIN_REMOVE_ACTIONS = [
@@ -238,16 +203,10 @@ export default function AdminSection({ showTitle = true }) {
   const [workers, setWorkers] = useState([])
   const [openModal, setOpenModal] = useState(null)
   const [addDropdownOpen, setAddDropdownOpen] = useState(false)
+  const [editDropdownOpen, setEditDropdownOpen] = useState(false)
   const [removeDropdownOpen, setRemoveDropdownOpen] = useState(false)
   const [msg, setMsg] = useState(null)
-  const [reports, setReports] = useState([])
-  const [reportsLoading, setReportsLoading] = useState(false)
-  const [reportsError, setReportsError] = useState(null)
-  const [openReportId, setOpenReportId] = useState(null)
-  const [reportLoading, setReportLoading] = useState(false)
-  const [reportError, setReportError] = useState(null)
-  const [reportColumns, setReportColumns] = useState([])
-  const [reportRows, setReportRows] = useState([])
+  const [editId, setEditId] = useState('')
   const dropdownRef = useRef(null)
   const loadingRef = useRef({
     species: false,
@@ -265,6 +224,7 @@ export default function AdminSection({ showTitle = true }) {
     function handleClickOutside(e) {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
         setAddDropdownOpen(false)
+      setEditDropdownOpen(false)
         setRemoveDropdownOpen(false)
       }
     }
@@ -272,58 +232,7 @@ export default function AdminSection({ showTitle = true }) {
       document.addEventListener('click', handleClickOutside)
       return () => document.removeEventListener('click', handleClickOutside)
     }
-  }, [addDropdownOpen, removeDropdownOpen])
-
-  useEffect(() => {
-    let cancelled = false
-    async function loadReports() {
-      setReportsLoading(true)
-      setReportsError(null)
-      try {
-        const res = await api('/api/admin/reports')
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
-        if (!cancelled) setReports(Array.isArray(data) ? data : [])
-      } catch (e) {
-        if (!cancelled) {
-          setReports([])
-          setReportsError(`Could not load reports. ${e?.message || ''}`.trim())
-        }
-      } finally {
-        if (!cancelled) setReportsLoading(false)
-      }
-    }
-    loadReports()
-    return () => { cancelled = true }
-  }, [])
-
-  useEffect(() => {
-    if (!openReportId) return
-    let cancelled = false
-    async function loadReport() {
-      setReportLoading(true)
-      setReportError(null)
-      setReportColumns([])
-      setReportRows([])
-      try {
-        const res = await api(`/api/admin/reports/${openReportId}`)
-        const data = await res.json().catch(() => ({}))
-        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
-        const cols = Array.isArray(data?.columns) ? data.columns : []
-        const rows = Array.isArray(data?.rows) ? data.rows : []
-        if (!cancelled) {
-          setReportColumns(cols)
-          setReportRows(rows)
-        }
-      } catch (e) {
-        if (!cancelled) setReportError(`Could not load report. ${e?.message || ''}`.trim())
-      } finally {
-        if (!cancelled) setReportLoading(false)
-      }
-    }
-    loadReport()
-    return () => { cancelled = true }
-  }, [openReportId])
+  }, [addDropdownOpen, editDropdownOpen, removeDropdownOpen])
 
   async function loadSpecies({ force = false } = {}) {
     if (loadingRef.current.species) return
@@ -518,6 +427,23 @@ export default function AdminSection({ showTitle = true }) {
       loadEnclosures()
       return
     }
+    if (openModal === 'animal-edit') {
+      loadAnimals()
+      loadEnclosures()
+      return
+    }
+    if (openModal === 'event-edit') {
+      loadEvents()
+      loadEnclosures()
+      return
+    }
+    if (openModal === 'enclosure-edit') return void loadEnclosures()
+    if (openModal === 'species-edit') return void loadSpecies()
+    if (openModal === 'ticket-type-edit') return void loadTicketTypes()
+    if (openModal === 'membership-type-edit') return void loadMembershipTypes()
+    if (openModal === 'gift-shop-edit') return void loadGiftShops()
+    if (openModal === 'food-stand-edit') return void loadFoodStands()
+    if (openModal === 'worker-edit') return void loadWorkers()
 
     if (openModal === 'animal-remove') return void loadAnimals()
     if (openModal === 'species-remove') return void loadSpecies()
@@ -544,7 +470,9 @@ export default function AdminSection({ showTitle = true }) {
   function openModalFromDropdown(id) {
     setOpenModal(id)
     setAddDropdownOpen(false)
+    setEditDropdownOpen(false)
     setRemoveDropdownOpen(false)
+    setEditId('')
   }
 
   return (
@@ -560,6 +488,7 @@ export default function AdminSection({ showTitle = true }) {
               type="button"
               onClick={() => {
                 setAddDropdownOpen((o) => !o)
+                setEditDropdownOpen(false)
                 setRemoveDropdownOpen(false)
               }}
               className="inline-flex items-center gap-2 font-heading text-sm font-semibold tracking-wider px-4 py-3 rounded-sm border border-border bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
@@ -594,8 +523,44 @@ export default function AdminSection({ showTitle = true }) {
             <button
               type="button"
               onClick={() => {
+                setEditDropdownOpen((o) => !o)
+                setAddDropdownOpen(false)
+                setRemoveDropdownOpen(false)
+              }}
+              className="inline-flex items-center gap-2 font-heading text-sm font-semibold tracking-wider px-4 py-3 rounded-sm border border-border bg-background text-foreground hover:bg-muted transition-colors"
+              aria-expanded={editDropdownOpen}
+              aria-haspopup="true"
+            >
+              Edit
+              <ChevronDown size={16} className={`transition-transform ${editDropdownOpen ? 'rotate-180' : ''}`} aria-hidden />
+            </button>
+            {editDropdownOpen && (
+              <div
+                className="absolute top-full left-0 mt-1 min-w-[220px] py-1 rounded-sm border border-border bg-card shadow-lg z-10"
+                role="menu"
+              >
+                {ADMIN_EDIT_ACTIONS.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    role="menuitem"
+                    onClick={() => openModalFromDropdown(id)}
+                    className="w-full text-left font-heading text-sm font-medium tracking-wider px-4 py-2.5 text-foreground hover:bg-muted transition-colors first:rounded-t-sm last:rounded-b-sm"
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
                 setRemoveDropdownOpen((o) => !o)
                 setAddDropdownOpen(false)
+                setEditDropdownOpen(false)
               }}
               className="inline-flex items-center gap-2 font-heading text-sm font-semibold tracking-wider px-4 py-3 rounded-sm border border-border bg-destructive text-destructive-foreground hover:opacity-90 transition-opacity"
               aria-expanded={removeDropdownOpen}
@@ -634,51 +599,21 @@ export default function AdminSection({ showTitle = true }) {
                 Reports
               </h3>
               <p className="text-sm text-muted-foreground mt-1">
-                View built-in database reports.
+                Open the full reports dashboard with filters and customization.
               </p>
             </div>
           </div>
 
           <div className="mt-3">
-            {reportsLoading ? (
-              <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
-                Loading report options…
-              </div>
-            ) : reportsError ? (
-              <p className="text-sm text-red-600 dark:text-red-400">{reportsError}</p>
-            ) : reports.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No reports available.</p>
-            ) : (
-              <div className="grid sm:grid-cols-2 gap-3">
-                {reports.map((r) => (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => setOpenReportId(r.id)}
-                    className="text-left p-3 rounded-sm border border-border bg-background hover:bg-muted transition-colors"
-                  >
-                    <p className="font-heading text-sm font-semibold text-foreground">{r.label}</p>
-                    {r.description && (
-                      <p className="text-xs text-muted-foreground mt-1">{r.description}</p>
-                    )}
-                  </button>
-                ))}
-              </div>
-            )}
+            <Link
+              to="/admin/reports"
+              className="inline-flex items-center justify-center font-heading text-sm font-semibold tracking-wider px-4 py-2.5 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
+            >
+              Open Admin Reports
+            </Link>
           </div>
         </div>
       </div>
-
-      <ReportModal
-        isOpen={Boolean(openReportId)}
-        onClose={() => setOpenReportId(null)}
-        title={reports.find((r) => r.id === openReportId)?.label || 'Report'}
-        loading={reportLoading}
-        error={reportError}
-        columns={reportColumns}
-        rows={reportRows}
-      />
 
       <AddModal
         isOpen={openModal === 'species'}
@@ -757,6 +692,577 @@ export default function AdminSection({ showTitle = true }) {
         <Input label="Sex" name="sex" placeholder="e.g. M, F" />
         <Input label="Health status" name="health_status" />
         <Input label="Weight" name="weight" type="number" step="0.01" />
+      </AddModal>
+
+      <AddModal
+        isOpen={openModal === 'species-edit'}
+        onClose={() => setOpenModal(null)}
+        title="Edit Species"
+        submitLabel="Save"
+        successText="Updated successfully."
+        onSuccess={reloadOptions}
+        onSubmit={async (e) => {
+          const form = e.target
+          const id = form.species_id?.value
+          if (!id) return { error: 'Select a species to edit.' }
+          const res = await api(`/api/admin/species/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              common_name: form.common_name?.value?.trim(),
+              scientific_name: form.scientific_name?.value?.trim(),
+              conservation_status: form.conservation_status?.value?.trim() || null,
+              diet_type: form.diet_type?.value?.trim() || null,
+            }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok) return { error: data.error || 'Failed to update species' }
+          return null
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor="species_id" className="text-sm font-medium text-foreground">Species *</label>
+          <select
+            id="species_id"
+            name="species_id"
+            className="border border-border rounded px-3 py-2 text-foreground bg-background"
+            value={editId}
+            onChange={(e) => setEditId(e.target.value)}
+            required
+          >
+            <option value="">Select…</option>
+            {species.map((s) => (
+              <option key={s.species_id} value={s.species_id}>{s.common_name} (ID {s.species_id})</option>
+            ))}
+          </select>
+        </div>
+        {editId && (() => {
+          const sp = species.find((s) => String(s.species_id) === String(editId))
+          if (!sp) return null
+          return (
+            <div key={editId} className="flex flex-col gap-3">
+              <Input label="Common name" name="common_name" required defaultValue={sp.common_name || ''} />
+              <Input label="Scientific name" name="scientific_name" required defaultValue={sp.scientific_name || ''} />
+              <Input label="Conservation status" name="conservation_status" defaultValue={sp.conservation_status || ''} />
+              <Input label="Diet type" name="diet_type" defaultValue={sp.diet_type || ''} />
+            </div>
+          )
+        })()}
+      </AddModal>
+
+      <AddModal
+        isOpen={openModal === 'enclosure-edit'}
+        onClose={() => setOpenModal(null)}
+        title="Edit Enclosure"
+        submitLabel="Save"
+        successText="Updated successfully."
+        onSuccess={reloadOptions}
+        onSubmit={async (e) => {
+          const form = e.target
+          const id = form.enclosure_id?.value
+          if (!id) return { error: 'Select an enclosure to edit.' }
+          const res = await api(`/api/admin/enclosures/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: form.name?.value?.trim(),
+              enclosure_type: form.enclosure_type?.value?.trim() || null,
+              capacity: form.capacity?.value ? Number(form.capacity.value) : null,
+              current_occupancy: form.current_occupancy?.value ? Number(form.current_occupancy.value) : null,
+              location_zone: form.location_zone?.value?.trim() || null,
+              maintenance_cost: form.maintenance_cost?.value ? Number(form.maintenance_cost.value) : null,
+            }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok) return { error: data.error || 'Failed to update enclosure' }
+          return null
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor="enclosure_id" className="text-sm font-medium text-foreground">Enclosure *</label>
+          <select
+            id="enclosure_id"
+            name="enclosure_id"
+            className="border border-border rounded px-3 py-2 text-foreground bg-background"
+            value={editId}
+            onChange={(e) => setEditId(e.target.value)}
+            required
+          >
+            <option value="">Select…</option>
+            {enclosures.map((en) => (
+              <option key={en.enclosure_id} value={en.enclosure_id}>{en.name} (ID {en.enclosure_id})</option>
+            ))}
+          </select>
+        </div>
+        {editId && (() => {
+          const en = enclosures.find((x) => String(x.enclosure_id) === String(editId))
+          if (!en) return null
+          return (
+            <div key={editId} className="flex flex-col gap-3">
+              <Input label="Name" name="name" required defaultValue={en.name || ''} />
+              <Input label="Enclosure type" name="enclosure_type" required defaultValue={en.enclosure_type || ''} />
+              <Input label="Capacity" name="capacity" type="number" required defaultValue={en.capacity ?? ''} />
+              <Input label="Current occupancy" name="current_occupancy" type="number" defaultValue={en.current_occupancy ?? ''} />
+              <Input label="Location zone" name="location_zone" required defaultValue={en.location_zone || ''} />
+              <Input label="Maintenance cost" name="maintenance_cost" type="number" step="0.01" required defaultValue={en.maintenance_cost ?? ''} />
+            </div>
+          )
+        })()}
+      </AddModal>
+
+      <AddModal
+        isOpen={openModal === 'animal-edit'}
+        onClose={() => setOpenModal(null)}
+        title="Edit Animal"
+        submitLabel="Save"
+        successText="Updated successfully."
+        onSuccess={reloadOptions}
+        onSubmit={async (e) => {
+          const form = e.target
+          const id = form.animal_id?.value
+          if (!id) return { error: 'Select an animal to edit.' }
+          const res = await api(`/api/admin/animals/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              enclosure_id: form.enclosure_id?.value,
+              name: form.name?.value?.trim(),
+              common_name: form.common_name?.value?.trim() || null,
+              scientific_name: form.scientific_name?.value?.trim() || null,
+              birth_date: form.birth_date?.value || null,
+              sex: form.sex?.value?.trim() || null,
+              health_status: form.health_status?.value?.trim() || null,
+              weight: form.weight?.value ? Number(form.weight.value) : null,
+            }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok) return { error: data.error || 'Failed to update animal' }
+          return null
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor="animal_id" className="text-sm font-medium text-foreground">Animal *</label>
+          <select
+            id="animal_id"
+            name="animal_id"
+            className="border border-border rounded px-3 py-2 text-foreground bg-background"
+            value={editId}
+            onChange={(e) => setEditId(e.target.value)}
+            required
+          >
+            <option value="">Select…</option>
+            {animals.map((a) => (
+              <option key={a.animal_id} value={a.animal_id}>
+                {a.name} (ID {a.animal_id}) — {a.common_name || 'Unknown species'}
+              </option>
+            ))}
+          </select>
+        </div>
+        {editId && (() => {
+          const a = animals.find((x) => String(x.animal_id) === String(editId))
+          if (!a) return null
+          return (
+            <div key={editId} className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="enclosure_id_edit" className="text-sm font-medium text-foreground">Enclosure *</label>
+                <select
+                  id="enclosure_id_edit"
+                  name="enclosure_id"
+                  defaultValue={String(a.enclosure_id ?? '')}
+                  className="border border-border rounded px-3 py-2 text-foreground bg-background"
+                  required
+                >
+                  <option value="">Select…</option>
+                  {enclosures.map((en) => (
+                    <option key={en.enclosure_id} value={en.enclosure_id}>{en.name} (ID {en.enclosure_id})</option>
+                  ))}
+                </select>
+              </div>
+              <Input label="Name" name="name" required defaultValue={a.name || ''} />
+              <Input label="Common name" name="common_name" defaultValue={a.common_name || ''} />
+              <Input label="Scientific name" name="scientific_name" defaultValue={a.scientific_name || ''} />
+              <Input label="Birth date" name="birth_date" type="date" defaultValue={dateOnly(a.birth_date)} />
+              <Input label="Sex" name="sex" defaultValue={a.sex || ''} placeholder="e.g. M, F" />
+              <Input label="Health status" name="health_status" defaultValue={a.health_status || ''} />
+              <Input label="Weight" name="weight" type="number" step="0.01" defaultValue={a.weight ?? ''} />
+            </div>
+          )
+        })()}
+      </AddModal>
+
+      <AddModal
+        isOpen={openModal === 'event-edit'}
+        onClose={() => setOpenModal(null)}
+        title="Edit Event"
+        submitLabel="Save"
+        successText="Updated successfully."
+        onSuccess={reloadOptions}
+        onSubmit={async (e) => {
+          const form = e.target
+          const id = form.event_id?.value
+          if (!id) return { error: 'Select an event to edit.' }
+          const res = await api(`/api/admin/events/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              enclosure_id: form.enclosure_id?.value,
+              name: form.name?.value?.trim(),
+              description: form.description?.value?.trim() || null,
+              event_datetime: form.event_datetime?.value || null,
+              duration_minutes: form.duration_minutes?.value ? Number(form.duration_minutes.value) : null,
+            }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok) return { error: data.error || 'Failed to update event' }
+          return null
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor="event_id" className="text-sm font-medium text-foreground">Event *</label>
+          <select
+            id="event_id"
+            name="event_id"
+            className="border border-border rounded px-3 py-2 text-foreground bg-background"
+            value={editId}
+            onChange={(e) => setEditId(e.target.value)}
+            required
+          >
+            <option value="">Select…</option>
+            {events.map((ev) => (
+              <option key={ev.event_id} value={ev.event_id}>
+                {ev.name} (ID {ev.event_id}) — {ev.enclosure_name || 'Unknown enclosure'}
+              </option>
+            ))}
+          </select>
+        </div>
+        {editId && (() => {
+          const ev = events.find((x) => String(x.event_id) === String(editId))
+          if (!ev) return null
+          return (
+            <div key={editId} className="flex flex-col gap-3">
+              <div className="flex flex-col gap-1">
+                <label htmlFor="event_enclosure_id" className="text-sm font-medium text-foreground">Enclosure *</label>
+                <select
+                  id="event_enclosure_id"
+                  name="enclosure_id"
+                  defaultValue={String(ev.enclosure_id ?? '')}
+                  className="border border-border rounded px-3 py-2 text-foreground bg-background"
+                  required
+                >
+                  <option value="">Select…</option>
+                  {enclosures.map((en) => (
+                    <option key={en.enclosure_id} value={en.enclosure_id}>{en.name} (ID {en.enclosure_id})</option>
+                  ))}
+                </select>
+              </div>
+              <Input label="Name" name="name" required defaultValue={ev.name || ''} />
+              <Input label="Description" name="description" defaultValue={ev.description || ''} />
+              <Input label="Event date & time" name="event_datetime" type="datetime-local" required defaultValue={datetimeLocalValue(ev.event_datetime)} />
+              <Input label="Duration (minutes)" name="duration_minutes" type="number" required defaultValue={ev.duration_minutes ?? ''} />
+            </div>
+          )
+        })()}
+      </AddModal>
+
+      <AddModal
+        isOpen={openModal === 'ticket-type-edit'}
+        onClose={() => setOpenModal(null)}
+        title="Edit Ticket Type"
+        submitLabel="Save"
+        successText="Updated successfully."
+        onSuccess={reloadOptions}
+        onSubmit={async (e) => {
+          const form = e.target
+          const id = form.ticket_type_id?.value
+          if (!id) return { error: 'Select a ticket type to edit.' }
+          const res = await api(`/api/admin/ticket-types/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: form.name?.value?.trim(),
+              price: form.price?.value ? Number(form.price.value) : null,
+              valid_days: form.valid_days?.value ? Number(form.valid_days.value) : null,
+              description: form.description?.value?.trim() || null,
+            }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok) return { error: data.error || 'Failed to update ticket type' }
+          return null
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor="ticket_type_id" className="text-sm font-medium text-foreground">Ticket type *</label>
+          <select
+            id="ticket_type_id"
+            name="ticket_type_id"
+            className="border border-border rounded px-3 py-2 text-foreground bg-background"
+            value={editId}
+            onChange={(e) => setEditId(e.target.value)}
+            required
+          >
+            <option value="">Select…</option>
+            {ticketTypes.map((t) => (
+              <option key={t.ticket_type_id} value={t.ticket_type_id}>{t.name} (ID {t.ticket_type_id})</option>
+            ))}
+          </select>
+        </div>
+        {editId && (() => {
+          const t = ticketTypes.find((x) => String(x.ticket_type_id) === String(editId))
+          if (!t) return null
+          return (
+            <div key={editId} className="flex flex-col gap-3">
+              <Input label="Name" name="name" required defaultValue={t.name || ''} />
+              <Input label="Price" name="price" type="number" step="0.01" required defaultValue={t.price ?? ''} />
+              <Input label="Valid days" name="valid_days" type="number" required defaultValue={t.valid_days ?? ''} />
+              <Input label="Description" name="description" defaultValue={t.description || ''} />
+            </div>
+          )
+        })()}
+      </AddModal>
+
+      <AddModal
+        isOpen={openModal === 'membership-type-edit'}
+        onClose={() => setOpenModal(null)}
+        title="Edit Membership Type"
+        submitLabel="Save"
+        successText="Updated successfully."
+        onSuccess={reloadOptions}
+        onSubmit={async (e) => {
+          const form = e.target
+          const id = form.membership_type_id?.value
+          if (!id) return { error: 'Select a membership type to edit.' }
+          const res = await api(`/api/admin/membership-types/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: form.name?.value?.trim(),
+              price: form.price?.value ? Number(form.price.value) : null,
+              duration_months: form.duration_months?.value ? Number(form.duration_months.value) : null,
+              benefits: form.benefits?.value?.trim() || null,
+            }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok) return { error: data.error || 'Failed to update membership type' }
+          return null
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor="membership_type_id" className="text-sm font-medium text-foreground">Membership type *</label>
+          <select
+            id="membership_type_id"
+            name="membership_type_id"
+            className="border border-border rounded px-3 py-2 text-foreground bg-background"
+            value={editId}
+            onChange={(e) => setEditId(e.target.value)}
+            required
+          >
+            <option value="">Select…</option>
+            {membershipTypes.map((m) => (
+              <option key={m.membership_type_id} value={m.membership_type_id}>{m.name} (ID {m.membership_type_id})</option>
+            ))}
+          </select>
+        </div>
+        {editId && (() => {
+          const m = membershipTypes.find((x) => String(x.membership_type_id) === String(editId))
+          if (!m) return null
+          return (
+            <div key={editId} className="flex flex-col gap-3">
+              <Input label="Name" name="name" required defaultValue={m.name || ''} />
+              <Input label="Price" name="price" type="number" step="0.01" required defaultValue={m.price ?? ''} />
+              <Input label="Duration (months)" name="duration_months" type="number" required defaultValue={m.duration_months ?? ''} />
+              <Input label="Benefits" name="benefits" defaultValue={m.benefits || ''} />
+            </div>
+          )
+        })()}
+      </AddModal>
+
+      <AddModal
+        isOpen={openModal === 'gift-shop-edit'}
+        onClose={() => setOpenModal(null)}
+        title="Edit Gift Shop"
+        submitLabel="Save"
+        successText="Updated successfully."
+        onSuccess={reloadOptions}
+        onSubmit={async (e) => {
+          const form = e.target
+          const id = form.gift_shop_id?.value
+          if (!id) return { error: 'Select a gift shop to edit.' }
+          const res = await api(`/api/admin/gift-shops/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: form.name?.value?.trim(),
+              location: form.location?.value?.trim() || null,
+              opening_time: form.opening_time?.value || null,
+              closing_time: form.closing_time?.value || null,
+            }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok) return { error: data.error || 'Failed to update gift shop' }
+          return null
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor="gift_shop_id" className="text-sm font-medium text-foreground">Gift shop *</label>
+          <select
+            id="gift_shop_id"
+            name="gift_shop_id"
+            className="border border-border rounded px-3 py-2 text-foreground bg-background"
+            value={editId}
+            onChange={(e) => setEditId(e.target.value)}
+            required
+          >
+            <option value="">Select…</option>
+            {giftShops.map((g) => (
+              <option key={g.gift_shop_id} value={g.gift_shop_id}>{g.name} (ID {g.gift_shop_id})</option>
+            ))}
+          </select>
+        </div>
+        {editId && (() => {
+          const g = giftShops.find((x) => String(x.gift_shop_id) === String(editId))
+          if (!g) return null
+          return (
+            <div key={editId} className="flex flex-col gap-3">
+              <Input label="Name" name="name" required defaultValue={g.name || ''} />
+              <Input label="Location" name="location" required defaultValue={g.location || ''} />
+              <Input label="Opening time" name="opening_time" type="time" required defaultValue={timeHHMM(g.opening_time)} />
+              <Input label="Closing time" name="closing_time" type="time" required defaultValue={timeHHMM(g.closing_time)} />
+            </div>
+          )
+        })()}
+      </AddModal>
+
+      <AddModal
+        isOpen={openModal === 'food-stand-edit'}
+        onClose={() => setOpenModal(null)}
+        title="Edit Food Stand"
+        submitLabel="Save"
+        successText="Updated successfully."
+        onSuccess={reloadOptions}
+        onSubmit={async (e) => {
+          const form = e.target
+          const id = form.food_stand_id?.value
+          if (!id) return { error: 'Select a food stand to edit.' }
+          const res = await api(`/api/admin/food-stands/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              name: form.name?.value?.trim(),
+              location: form.location?.value?.trim() || null,
+              opening_time: form.opening_time?.value || null,
+              closing_time: form.closing_time?.value || null,
+            }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok) return { error: data.error || 'Failed to update food stand' }
+          return null
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor="food_stand_id" className="text-sm font-medium text-foreground">Food stand *</label>
+          <select
+            id="food_stand_id"
+            name="food_stand_id"
+            className="border border-border rounded px-3 py-2 text-foreground bg-background"
+            value={editId}
+            onChange={(e) => setEditId(e.target.value)}
+            required
+          >
+            <option value="">Select…</option>
+            {foodStands.map((f) => (
+              <option key={f.food_stand_id} value={f.food_stand_id}>{f.name} (ID {f.food_stand_id})</option>
+            ))}
+          </select>
+        </div>
+        {editId && (() => {
+          const f = foodStands.find((x) => String(x.food_stand_id) === String(editId))
+          if (!f) return null
+          return (
+            <div key={editId} className="flex flex-col gap-3">
+              <Input label="Name" name="name" required defaultValue={f.name || ''} />
+              <Input label="Location" name="location" required defaultValue={f.location || ''} />
+              <Input label="Opening time" name="opening_time" type="time" required defaultValue={timeHHMM(f.opening_time)} />
+              <Input label="Closing time" name="closing_time" type="time" required defaultValue={timeHHMM(f.closing_time)} />
+            </div>
+          )
+        })()}
+      </AddModal>
+
+      <AddModal
+        isOpen={openModal === 'worker-edit'}
+        onClose={() => setOpenModal(null)}
+        title="Edit Worker"
+        submitLabel="Save"
+        successText="Updated successfully."
+        onSuccess={reloadOptions}
+        onSubmit={async (e) => {
+          const form = e.target
+          const id = form.worker_id?.value
+          if (!id) return { error: 'Select a worker to edit.' }
+          const res = await api(`/api/admin/workers/${id}`, {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              first_name: form.first_name?.value?.trim(),
+              last_name: form.last_name?.value?.trim(),
+              email: form.email?.value?.trim(),
+              role: form.role?.value?.trim() || 'worker',
+              hire_date: form.hire_date?.value || null,
+              salary: form.salary?.value ? Number(form.salary.value) : null,
+            }),
+          })
+          const data = await res.json().catch(() => ({}))
+          if (!res.ok) return { error: data.error || 'Failed to update worker' }
+          return null
+        }}
+      >
+        <div className="flex flex-col gap-1">
+          <label htmlFor="worker_id_edit" className="text-sm font-medium text-foreground">Worker *</label>
+          <select
+            id="worker_id_edit"
+            name="worker_id"
+            className="border border-border rounded px-3 py-2 text-foreground bg-background"
+            value={editId}
+            onChange={(e) => setEditId(e.target.value)}
+            required
+          >
+            <option value="">Select…</option>
+            {workers.map((w) => (
+              <option key={w.worker_id} value={w.worker_id}>
+                {w.first_name} {w.last_name} (ID {w.worker_id}) — {w.role}
+              </option>
+            ))}
+          </select>
+        </div>
+        {editId && (() => {
+          const w = workers.find((x) => String(x.worker_id) === String(editId))
+          if (!w) return null
+          return (
+            <div key={editId} className="flex flex-col gap-3">
+              <Input label="First name" name="first_name" required defaultValue={w.first_name || ''} />
+              <Input label="Last name" name="last_name" required defaultValue={w.last_name || ''} />
+              <Input label="Email (login)" name="email" type="email" required defaultValue={w.email || ''} />
+              <div className="flex flex-col gap-1">
+                <label htmlFor="worker_role_edit" className="text-sm font-medium text-foreground">Role</label>
+                <select
+                  id="worker_role_edit"
+                  name="role"
+                  defaultValue={w.role || 'worker'}
+                  className="border border-border rounded px-3 py-2 text-foreground bg-background"
+                >
+                  <option value="worker">Worker</option>
+                  <option value="vet">Veterinarian</option>
+                  <option value="admin">Admin</option>
+                </select>
+              </div>
+              <Input label="Hire date" name="hire_date" type="date" required defaultValue={dateOnly(w.hire_date)} />
+              <Input label="Salary" name="salary" type="number" step="0.01" required defaultValue={w.salary ?? ''} />
+              {w.username && (
+                <p className="text-xs text-muted-foreground">Username: {w.username}</p>
+              )}
+            </div>
+          )
+        })()}
       </AddModal>
 
       <AddModal

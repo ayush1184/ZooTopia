@@ -6,6 +6,7 @@ import LiveDisplays from './components/LiveDisplays'
 import PromoGrid from './components/PromoGrid'
 import Footer from './components/Footer'
 import SettingsPage from './pages/SettingsPage'
+import VisitPage from './pages/VisitPage'
 import AnimalsPage from './pages/AnimalsPage'
 import AnimalDetailPage from './pages/AnimalDetailPage'
 import EnclosuresPage from './pages/EnclosuresPage'
@@ -15,6 +16,7 @@ import FoodStandPage from './pages/FoodStandPage'
 import TransactionsPage from './pages/TransactionsPage'
 import WorkerTransactionsPage from './pages/WorkerTransactionsPage'
 import VetDashboard from './pages/VetDashboard'
+import AdminReportsPage from './pages/AdminReportsPage'
 
 function App() {
   return (
@@ -33,6 +35,7 @@ function App() {
               </>
             }
           />
+          <Route path="/visit" element={<VisitPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/animals" element={<AnimalsPage />} />
           <Route path="/animals/:id" element={<AnimalDetailPage />} />
@@ -48,6 +51,7 @@ function App() {
           <Route path="/worker-transactions" element={<WorkerTransactionsPage />} />
           <Route path="/worker-transaction" element={<WorkerTransactionsPage />} />
           <Route path="/vet-dashboard" element={<VetDashboard />} />
+          <Route path="/admin/reports" element={<AdminReportsPage />} />
         </Routes>
       </main>
       <Footer />
