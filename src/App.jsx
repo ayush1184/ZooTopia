@@ -6,42 +6,41 @@ import LiveDisplays from './components/LiveDisplays'
 import PromoGrid from './components/PromoGrid'
 import Footer from './components/Footer'
 import SettingsPage from './pages/SettingsPage'
-import VisitPage from './pages/VisitPage'
 import AnimalsPage from './pages/AnimalsPage'
 import AnimalDetailPage from './pages/AnimalDetailPage'
 import EnclosuresPage from './pages/EnclosuresPage'
 import EnclosureDetailPage from './pages/EnclosureDetailPage'
+import EventsPage from './pages/EventsPage'
+import EventDetailPage from './pages/EventDetailPage'
 import GiftShopPage from './pages/GiftShopPage'
 import FoodStandPage from './pages/FoodStandPage'
 import TransactionsPage from './pages/TransactionsPage'
 import WorkerTransactionsPage from './pages/WorkerTransactionsPage'
-import VetDashboard from './pages/VetDashboard'
-import AdminReportsPage from './pages/AdminReportsPage'
 
 function App() {
-  const homeElement = (
-    <>
-      <HeroBanner/>
-      <ZooHoursBar/>
-      <LiveDisplays/>
-      <PromoGrid/>
-    </>
-  )
-
   return (
     <div className="min-h-screen bg-background">
       <Header />
       <main>
         <Routes>
-          <Route path="/" element={homeElement} />
-          <Route path="/signin" element={homeElement} />
-          <Route path="/signup" element={homeElement} />
-          <Route path="/visit" element={<VisitPage />} />
+          <Route
+            path="/"
+            element={
+              <>
+                <HeroBanner/>
+                <ZooHoursBar/>
+                <LiveDisplays/>
+                <PromoGrid/>
+              </>
+            }
+          />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/animals" element={<AnimalsPage />} />
           <Route path="/animals/:id" element={<AnimalDetailPage />} />
           <Route path="/enclosures" element={<EnclosuresPage />} />
           <Route path="/enclosures/:id" element={<EnclosureDetailPage />} />
+          <Route path="/events" element={<EventsPage />} />
+          <Route path="/events/:id" element={<EventDetailPage />} />
           <Route path="/enclosure" element={<EnclosuresPage />} />
           <Route path="/giftshops" element={<GiftShopPage />} />
           <Route path="/giftshop" element={<GiftShopPage />} />
@@ -51,8 +50,6 @@ function App() {
           <Route path="/transaction" element={<TransactionsPage />} />
           <Route path="/worker-transactions" element={<WorkerTransactionsPage />} />
           <Route path="/worker-transaction" element={<WorkerTransactionsPage />} />
-          <Route path="/vet-dashboard" element={<VetDashboard />} />
-          <Route path="/admin/reports" element={<AdminReportsPage />} />
         </Routes>
       </main>
       <Footer />

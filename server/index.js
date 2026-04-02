@@ -9,22 +9,6 @@ const SESSION_COOKIE_NAME = 'sid';
 const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
 const isProduction = process.env.NODE_ENV === 'production';
 
-// Admin UI triggers many GETs; counting them in the same bucket as writes caused 429s during normal use.
-// When enabled, only POST/PUT/PATCH/DELETE are limited; GETs (dropdown data) are excluded.
-// Opt-in: RATE_LIMIT_ADMIN_ENABLED=true (and optional RATE_LIMIT_ADMIN_MAX). Force off: RATE_LIMIT_ADMIN_DISABLED=true
-const adminRateLimitExplicitlyOff =
-  process.env.RATE_LIMIT_ADMIN_DISABLED === 'true' ||
-  process.env.RATE_LIMIT_ADMIN_DISABLED === '1';
-const adminRateLimitExplicitlyOn =
-  process.env.RATE_LIMIT_ADMIN_ENABLED === 'true' ||
-  process.env.RATE_LIMIT_ADMIN_ENABLED === '1';
-const shouldRateLimitAdmin =
-  isProduction &&
-  adminRateLimitExplicitlyOn &&
-  !adminRateLimitExplicitlyOff;
-
-const ADMIN_RATE_LIMIT_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
-
 const sessions = new Map();
 
 function parseCookies(req) {
@@ -59,14 +43,6 @@ const pool = mysql.createPool({
 
 const SALT_ROUNDS = 10;
 
-// Always return dates as YYYY-MM-DD strings regardless of how mysql2 returns them
-function fmtDate(d) {
-  if (!d) return null;
-  if (d instanceof Date) return d.toISOString().slice(0, 10);
-  const m = String(d).match(/(\d{4})-(\d{2})-(\d{2})/);
-  return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
-}
-
 async function hashPassword(password) {
   return bcrypt.hash(password, SALT_ROUNDS);
 }
@@ -91,20 +67,8 @@ function readBody(req) {
   });
 }
 
-const CORS_ORIGIN = process.env.CORS_ORIGIN || 'https://zoo.ayushkrsingh.work';
-
-const SECURITY_HEADERS = {
-  'Access-Control-Allow-Origin': CORS_ORIGIN,
-  'Access-Control-Allow-Credentials': 'true',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'strict-origin-when-cross-origin',
-};
-
 function jsonResponse(res, data, status = 200, extraHeaders = {}) {
-  const headers = { 'Content-Type': 'application/json', ...SECURITY_HEADERS, ...extraHeaders };
+  const headers = { 'Content-Type': 'application/json', ...extraHeaders };
   res.writeHead(status, headers);
   res.end(JSON.stringify(data));
 }
@@ -112,54 +76,26 @@ function jsonResponse(res, data, status = 200, extraHeaders = {}) {
 // Very small in-memory rate limiter for class-project security hardening.
 // Buckets are per-IP, per-endpoint group.
 const rateLimits = new Map();
-const adminMaxFromEnv = Number(process.env.RATE_LIMIT_ADMIN_MAX);
 const RATE_LIMITS = {
   signin: { max: 10, windowMs: 15 * 60 * 1000 }, // 10 / 15 min
   signup: { max: 5, windowMs: 15 * 60 * 1000 }, // 5 / 15 min
-  admin: {
-    max: Number.isFinite(adminMaxFromEnv) && adminMaxFromEnv > 0 ? adminMaxFromEnv : 30,
-    windowMs: 60 * 60 * 1000,
-  },
+  admin: { max: 30, windowMs: 60 * 60 * 1000 }, // 30 / hour
 };
 
-// Only trust forwarded-IP headers when the TCP connection comes from a known
-// local proxy (Cloudflare Tunnel or a local reverse proxy on the same machine).
-const TRUSTED_PROXY_IPS = new Set(['127.0.0.1', '::1', '::ffff:127.0.0.1']);
-
 function getClientIp(req) {
-  const remoteIp = (req.socket?.remoteAddress || '').replace(/^::ffff:/, '');
-  if (TRUSTED_PROXY_IPS.has(remoteIp) || TRUSTED_PROXY_IPS.has(req.socket?.remoteAddress)) {
-    const cf = req.headers['cf-connecting-ip'];
-    if (typeof cf === 'string' && cf.trim()) return cf.trim();
-    const xf = req.headers['x-forwarded-for'];
-    if (typeof xf === 'string' && xf.trim()) return xf.split(',')[0].trim();
+  const xf = req.headers['x-forwarded-for'];
+  if (typeof xf === 'string' && xf.trim()) {
+    return xf.split(',')[0].trim();
   }
-  return remoteIp || 'unknown';
-}
-
-// Per-account brute-force tracking (independent of IP).
-const accountLoginAttempts = new Map();
-const ACCOUNT_MAX_ATTEMPTS = 10;
-const ACCOUNT_WINDOW_MS = 15 * 60 * 1000;
-
-function checkAccountRateLimit(username) {
-  if (!isProduction) return true;
-  const now = Date.now();
-  const entry = accountLoginAttempts.get(username);
-  if (!entry || now > entry.resetAt) {
-    accountLoginAttempts.set(username, { count: 1, resetAt: now + ACCOUNT_WINDOW_MS });
-    return true;
+  const cf = req.headers['cf-connecting-ip'];
+  if (typeof cf === 'string' && cf.trim()) {
+    return cf.trim();
   }
-  if (entry.count >= ACCOUNT_MAX_ATTEMPTS) return false;
-  entry.count += 1;
-  return true;
+  const ip = req.socket?.remoteAddress || 'unknown';
+  return ip.replace(/^::ffff:/, '');
 }
 
 function checkRateLimit({ ip, bucket, max, windowMs }) {
-  // In development, React StrictMode + HMR can easily double-call effects and
-  // trip our tiny in-memory limiter, especially for admin pages that load many endpoints.
-  if (!isProduction) return { allowed: true };
-
   const now = Date.now();
   const key = `${ip}:${bucket}`;
   const existing = rateLimits.get(key);
@@ -178,13 +114,6 @@ function checkRateLimit({ ip, bucket, max, windowMs }) {
 }
 
 const server = http.createServer(async (req, res) => {
-  // Handle CORS preflight for all routes
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204, SECURITY_HEADERS);
-    res.end();
-    return;
-  }
-
   const url = new URL(req.url || '/', `http://${req.headers.host}`);
 
   const clientIp = getClientIp(req);
@@ -222,11 +151,7 @@ const server = http.createServer(async (req, res) => {
       return;
     }
   }
-  if (
-    url.pathname.startsWith('/api/admin/') &&
-    shouldRateLimitAdmin &&
-    ADMIN_RATE_LIMIT_METHODS.has(req.method)
-  ) {
+  if (url.pathname.startsWith('/api/admin/')) {
     const rl = checkRateLimit({
       ip: clientIp,
       bucket: 'admin',
@@ -259,16 +184,6 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status, response.headers || {});
     return;
   }
-  if (url.pathname === '/api/me' && req.method === 'PUT') {
-    const response = await handleUpdateMe(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
-    return;
-  }
-  if (url.pathname === '/api/me' && req.method === 'DELETE') {
-    const response = await handleDeleteMe(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
-    return;
-  }
   if (url.pathname === '/api/signout' && req.method === 'POST') {
     const response = await handleSignout(req);
     jsonResponse(res, response.data, response.status, response.headers || {});
@@ -290,6 +205,19 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
+  if (url.pathname === '/api/events' && req.method === 'GET') {
+    const response = await listEvents();
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+  
+  const eventIdMatch = url.pathname.match(/^\/api\/events\/(\d+)$/);
+  if (eventIdMatch && req.method === 'GET') {
+    const response = await getEvent(Number(eventIdMatch[1]));
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+
   const enclosureIdMatch = url.pathname.match(/^\/api\/enclosures\/(\d+)$/);
   if (enclosureIdMatch && req.method === 'GET') {
     const response = await getEnclosure(Number(enclosureIdMatch[1]));
@@ -321,33 +249,12 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
-  if (url.pathname === '/api/products' && req.method === 'GET') {
-    const category = url.searchParams.get('category') || null;
-    const response = await listProducts(category);
-    jsonResponse(res, response.data, response.status);
-    return;
-  }
-  if (url.pathname === '/api/transactions' && req.method === 'POST') {
-    const response = await createTransaction(req);
-    jsonResponse(res, response.data, response.status);
-    return;
-  }
   if (url.pathname.startsWith('/api/admin/')) {
     try {
       const response = await handleAdmin(req, url);
       jsonResponse(res, response.data, response.status, response.headers || {});
     } catch (err) {
       console.error('admin route:', err);
-      jsonResponse(res, { error: 'Request failed' }, 500);
-    }
-    return;
-  }
-  if (url.pathname.startsWith('/api/vet/')) {
-    try {
-      const response = await handleVet(req, url);
-      jsonResponse(res, response.data, response.status, response.headers || {});
-    } catch (err) {
-      console.error('vet route:', err);
       jsonResponse(res, { error: 'Request failed' }, 500);
     }
     return;
@@ -452,33 +359,8 @@ async function handleSignup(req) {
       ],
     );
 
-    const [accountRows] = await conn.execute(
-      'SELECT user_account_id FROM UserAccount WHERE customer_id = ?',
-      [customerId],
-    );
     await conn.commit();
-
-    const userAccountId = accountRows[0]?.user_account_id;
-    const sid = createSession({
-      user_account_id: userAccountId,
-      customer_id: customerId,
-      worker_id: null,
-      username: username.trim(),
-      role: 'customer',
-    });
-    const cookieParts = [
-      `${SESSION_COOKIE_NAME}=${sid}`,
-      'Path=/',
-      'HttpOnly',
-      'SameSite=Lax',
-      isProduction ? 'Secure' : null,
-      `Max-Age=${SESSION_MAX_AGE_SEC}`,
-    ].filter(Boolean);
-    return {
-      data: { success: true, username: username.trim(), role: 'customer', customer_id: customerId },
-      status: 201,
-      headers: { 'Set-Cookie': cookieParts.join('; ') },
-    };
+    return { data: { success: true, customer_id: customerId }, status: 201 };
   } catch (err) {
     await conn.rollback();
     console.error('Signup error:', err);
@@ -522,10 +404,6 @@ async function handleSignin(req) {
     };
   }
 
-  if (!checkAccountRateLimit(username.trim())) {
-    return { data: { error: 'Too many login attempts. Try again later.' }, status: 429 };
-  }
-
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
@@ -534,17 +412,17 @@ async function handleSignin(req) {
       [username.trim()],
     );
     if (rows.length === 0) {
-      return { data: { error: 'Invalid credentials.' }, status: 401 };
+      return { data: { error: 'not_found', userType }, status: 404 };
     }
 
     const user = rows[0];
     if (!user.is_active) {
-      return { data: { error: 'Invalid credentials.' }, status: 401 };
+      return { data: { error: 'Account is inactive.' }, status: 403 };
     }
 
     const valid = await bcrypt.compare(password, user.password_hash);
     if (!valid) {
-      return { data: { error: 'Invalid credentials.' }, status: 401 };
+      return { data: { error: 'Invalid username or password.' }, status: 401 };
     }
 
     const isCustomer = user.customer_id != null;
@@ -552,7 +430,10 @@ async function handleSignin(req) {
 
     if (userType === 'customer') {
       if (!isCustomer) {
-        return { data: { error: 'Invalid credentials.' }, status: 401 };
+        return {
+          data: { error: 'not_found', userType: 'customer' },
+          status: 404,
+        };
       }
       const sid = createSession({
         user_account_id: user.user_account_id,
@@ -585,7 +466,10 @@ async function handleSignin(req) {
 
     if (userType === 'worker') {
       if (!isWorker) {
-        return { data: { error: 'Invalid credentials.' }, status: 401 };
+        return {
+          data: { error: 'not_found', userType: 'worker' },
+          status: 404,
+        };
       }
       const sid = createSession({
         user_account_id: user.user_account_id,
@@ -654,8 +538,10 @@ async function handleMe(req) {
           last_name: c.last_name,
           email: c.email,
           phone: c.phone ?? null,
-          registration_date: fmtDate(c.registration_date),
-          date_of_birth: fmtDate(c.date_of_birth),
+          registration_date: c.registration_date
+            ? String(c.registration_date)
+            : null,
+          date_of_birth: c.date_of_birth ? String(c.date_of_birth) : null,
         },
         status: 200,
       };
@@ -663,7 +549,7 @@ async function handleMe(req) {
     if (session.worker_id != null) {
       const [rows] = await conn.execute(
         `SELECT w.first_name, w.last_name, w.role AS job_role, w.hire_date, w.salary
-         FROM Worker w WHERE w.worker_id = ? AND w.is_active = 1`,
+         FROM Worker w WHERE w.worker_id = ?`,
         [session.worker_id],
       );
       if (rows.length === 0) {
@@ -679,7 +565,7 @@ async function handleMe(req) {
           first_name: w.first_name,
           last_name: w.last_name,
           job_role: w.job_role,
-          hire_date: fmtDate(w.hire_date),
+          hire_date: w.hire_date ? String(w.hire_date) : null,
           salary: w.salary != null ? Number(w.salary) : null,
         },
         status: 200,
@@ -711,102 +597,6 @@ async function handleSignout(req) {
     status: 200,
     headers: { 'Set-Cookie': clearCookie },
   };
-}
-
-async function handleUpdateMe(req) {
-  const session = getSession(req);
-  if (!session) return { data: { error: 'Unauthorized' }, status: 401 };
-
-  let body;
-  try {
-    body = await readBody(req);
-  } catch {
-    return { data: { error: 'Invalid JSON' }, status: 400 };
-  }
-  if (!body) return { data: { error: 'No data provided' }, status: 400 };
-
-  const conn = await pool.getConnection();
-  try {
-    if (session.customer_id != null) {
-      const { first_name, last_name, email, phone, date_of_birth } = body;
-      if (!first_name || !last_name || !email || !date_of_birth) {
-        return { data: { error: 'first_name, last_name, email, and date_of_birth are required' }, status: 400 };
-      }
-      const [existing] = await conn.execute(
-        'SELECT customer_id FROM Customer WHERE email = ? AND customer_id != ?',
-        [email.trim().toLowerCase(), session.customer_id],
-      );
-      if (existing.length > 0) {
-        return { data: { error: 'Email already in use.' }, status: 409 };
-      }
-      await conn.execute(
-        `UPDATE Customer SET first_name = ?, last_name = ?, email = ?, phone = ?, date_of_birth = ?
-         WHERE customer_id = ?`,
-        [
-          first_name.trim(),
-          last_name.trim(),
-          email.trim().toLowerCase(),
-          phone?.trim() || null,
-          date_of_birth,
-          session.customer_id,
-        ],
-      );
-      return { data: { success: true }, status: 200 };
-    }
-
-    if (session.worker_id != null) {
-      // Worker table has no mutable profile columns exposed via this endpoint
-      return { data: { success: true }, status: 200 };
-    }
-
-    return { data: { error: 'Unauthorized' }, status: 401 };
-  } catch (err) {
-    console.error('Update me error:', err);
-    return { data: { error: 'Update failed. Please try again.' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function handleDeleteMe(req) {
-  const session = getSession(req);
-  if (!session) return { data: { error: 'Unauthorized' }, status: 401 };
-
-  if (session.customer_id == null) {
-    return { data: { error: 'Only customer accounts can be self-deleted.' }, status: 403 };
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    await conn.execute(
-      'UPDATE UserAccount SET is_active = 0 WHERE customer_id = ?',
-      [session.customer_id],
-    );
-
-    const cookies = parseCookies(req);
-    const sid = cookies[SESSION_COOKIE_NAME];
-    if (sid) sessions.delete(sid);
-
-    const cookieParts = [
-      `${SESSION_COOKIE_NAME}=`,
-      'Path=/',
-      'HttpOnly',
-      'SameSite=Lax',
-      isProduction ? 'Secure' : null,
-      'Max-Age=0',
-    ].filter(Boolean);
-
-    return {
-      data: { success: true },
-      status: 200,
-      headers: { 'Set-Cookie': cookieParts.join('; ') },
-    };
-  } catch (err) {
-    console.error('Delete me error:', err);
-    return { data: { error: 'Deletion failed. Please try again.' }, status: 500 };
-  } finally {
-    conn.release();
-  }
 }
 
 function getSession(req) {
@@ -848,30 +638,6 @@ async function requireAdmin(req) {
   }
 }
 
-async function requireVet(req) {
-  const session = getSession(req);
-  if (!session?.user_account_id) {
-    return { data: { error: 'Unauthorized' }, status: 401 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT role FROM UserAccount WHERE user_account_id = ? AND is_active = 1`,
-      [session.user_account_id],
-    );
-    if (rows.length === 0) {
-      return { data: { error: 'Unauthorized' }, status: 401 };
-    }
-    const role = String(rows[0].role ?? '').trim().toLowerCase();
-    if (role !== 'vet' && role !== 'admin') {
-      return { data: { error: 'Forbidden' }, status: 403 };
-    }
-    return null;
-  } finally {
-    conn.release();
-  }
-}
-
 async function listAnimals() {
   const conn = await pool.getConnection();
   try {
@@ -881,7 +647,6 @@ async function listAnimals() {
               e.name AS enclosure_name, e.location_zone
        FROM Animal a
        JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
-       WHERE a.is_active = 1 AND e.is_active = 1
        ORDER BY a.common_name, a.name`,
     );
     return { data: rows, status: 200 };
@@ -904,7 +669,7 @@ async function getAnimal(animalId) {
               e.name AS enclosure_name, e.enclosure_type, e.location_zone, e.capacity
        FROM Animal a
        JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
-       WHERE a.animal_id = ? AND a.is_active = 1 AND e.is_active = 1`,
+       WHERE a.animal_id = ?`,
       [animalId],
     );
     if (rows.length === 0) {
@@ -925,7 +690,6 @@ async function listEnclosures() {
     const [rows] = await conn.execute(
       `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone
        FROM Enclosure
-       WHERE is_active = 1
        ORDER BY name`,
     );
     return { data: rows, status: 200 };
@@ -943,7 +707,6 @@ async function listGiftShops() {
     const [rows] = await conn.execute(
       `SELECT gift_shop_id, name, location, opening_time, closing_time
        FROM GiftShop
-       WHERE is_active = 1
        ORDER BY name`,
     );
     return { data: rows, status: 200 };
@@ -961,145 +724,12 @@ async function listFoodStands() {
     const [rows] = await conn.execute(
       `SELECT food_stand_id, name, location, opening_time, closing_time
        FROM FoodStand
-       WHERE is_active = 1
        ORDER BY name`,
     );
     return { data: rows, status: 200 };
   } catch (err) {
     console.error('listFoodStands:', err);
     return { data: { error: 'Failed to list food stands' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function listProducts(category) {
-  const conn = await pool.getConnection();
-  try {
-    let rows;
-    if (category) {
-      [rows] = await conn.execute(
-        `SELECT product_id, name, product_price, category, description
-         FROM Product WHERE category = ? ORDER BY product_id ASC`,
-        [category],
-      );
-    } else {
-      [rows] = await conn.execute(
-        `SELECT product_id, name, product_price, category, description
-         FROM Product ORDER BY product_id ASC`,
-      );
-    }
-    return { data: rows, status: 200 };
-  } catch (err) {
-    console.error('listProducts:', err);
-    return { data: { error: 'Failed to load products' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function createTransaction(req) {
-  const session = getSession(req);
-  if (!session?.customer_id) {
-    return { data: { error: 'Unauthorized' }, status: 401 };
-  }
-
-  let body;
-  try {
-    body = await readBody(req);
-  } catch {
-    return { data: { error: 'Invalid JSON' }, status: 400 };
-  }
-
-  const { items, venue_type, venue_id } = body || {};
-  if (!Array.isArray(items) || items.length === 0) {
-    return { data: { error: 'items must be a non-empty array' }, status: 400 };
-  }
-  if (venue_type !== 'gift_shop' && venue_type !== 'food_stand') {
-    return { data: { error: 'venue_type must be "gift_shop" or "food_stand"' }, status: 400 };
-  }
-  if (!venue_id) {
-    return { data: { error: 'venue_id is required' }, status: 400 };
-  }
-  for (const item of items) {
-    if (!item.product_id || !item.quantity || item.quantity < 1) {
-      return { data: { error: 'Each item needs product_id and quantity >= 1' }, status: 400 };
-    }
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    await conn.beginTransaction();
-
-    const [workers] = await conn.execute('SELECT worker_id FROM Worker WHERE is_active = 1 LIMIT 1');
-    if (!workers.length) {
-      await conn.rollback();
-      return { data: { error: 'No staff available to process transaction' }, status: 503 };
-    }
-    const worker_id = workers[0].worker_id;
-
-    const productIds = items.map((i) => i.product_id);
-    const placeholders = productIds.map(() => '?').join(',');
-    const [products] = await conn.execute(
-      `SELECT product_id, product_price FROM Product WHERE product_id IN (${placeholders})`,
-      productIds,
-    );
-    if (products.length !== productIds.length) {
-      await conn.rollback();
-      return { data: { error: 'One or more products not found' }, status: 400 };
-    }
-
-    if (venue_type === 'gift_shop') {
-      const [venues] = await conn.execute(
-        'SELECT gift_shop_id FROM GiftShop WHERE gift_shop_id = ? AND is_active = 1',
-        [venue_id],
-      );
-      if (!venues.length) {
-        await conn.rollback();
-        return { data: { error: 'Gift shop not found' }, status: 400 };
-      }
-    } else {
-      const [venues] = await conn.execute(
-        'SELECT food_stand_id FROM FoodStand WHERE food_stand_id = ? AND is_active = 1',
-        [venue_id],
-      );
-      if (!venues.length) {
-        await conn.rollback();
-        return { data: { error: 'Food stand not found' }, status: 400 };
-      }
-    }
-
-    const priceMap = new Map(products.map((p) => [p.product_id, Number(p.product_price)]));
-    let total = 0;
-    for (const item of items) {
-      total += priceMap.get(item.product_id) * item.quantity;
-    }
-    total = Math.round(total * 100) / 100;
-
-    const transactionTime = new Date().toISOString().slice(0, 19).replace('T', ' ');
-    const gift_shop_id = venue_type === 'gift_shop' ? venue_id : null;
-    const food_stand_id = venue_type === 'food_stand' ? venue_id : null;
-
-    const [txResult] = await conn.execute(
-      `INSERT INTO \`Transaction\` (customer_id, worker_id, gift_shop_id, food_stand_id, transaction_time, total_amount)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [session.customer_id, worker_id, gift_shop_id, food_stand_id, transactionTime, total],
-    );
-    const transaction_id = txResult.insertId;
-
-    for (const item of items) {
-      await conn.execute(
-        'INSERT INTO TransactionItem (transaction_id, product_id, quantity, product_price) VALUES (?, ?, ?, ?)',
-        [transaction_id, item.product_id, item.quantity, priceMap.get(item.product_id)],
-      );
-    }
-
-    await conn.commit();
-    return { data: { success: true, transaction_id, total_amount: total }, status: 201 };
-  } catch (err) {
-    await conn.rollback();
-    console.error('createTransaction:', err);
-    return { data: { error: 'Failed to create transaction' }, status: 500 };
   } finally {
     conn.release();
   }
@@ -1121,8 +751,7 @@ async function listCustomerMembership(req) {
       [session.customer_id],
     );
 
-    const formatted = rows.map(r => ({ ...r, start_date: fmtDate(r.start_date) }));
-    return { data: formatted, status: 200 };
+    return { data: rows, status: 200 };
   } catch (err) {
     console.error('listCustomerMembership:', err);
     return { data: { error: 'Failed to load membership' }, status: 500 };
@@ -1288,7 +917,7 @@ async function getEnclosure(enclosureId) {
     const [enclosureRows] = await conn.execute(
       `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost
        FROM Enclosure
-       WHERE enclosure_id = ? AND is_active = 1`,
+       WHERE enclosure_id = ?`,
       [enclosureId],
     );
 
@@ -1300,7 +929,7 @@ async function getEnclosure(enclosureId) {
       `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
               a.common_name AS species_name, a.scientific_name
        FROM Animal a
-       WHERE a.enclosure_id = ? AND a.is_active = 1
+       WHERE a.enclosure_id = ?
        ORDER BY a.common_name, a.name`,
       [enclosureId],
     );
@@ -1308,7 +937,7 @@ async function getEnclosure(enclosureId) {
     const [events] = await conn.execute(
       `SELECT event_id, name, description, event_datetime, duration_minutes
        FROM Event
-       WHERE enclosure_id = ? AND is_active = 1
+       WHERE enclosure_id = ?
        ORDER BY event_datetime`,
       [enclosureId],
     );
@@ -1329,898 +958,79 @@ async function getEnclosure(enclosureId) {
   }
 }
 
-async function handleAdmin(req, url) {
-  const forbidden = await requireAdmin(req);
-  if (forbidden) return forbidden;
-
-  const path = url.pathname;
-  const method = req.method;
-  const reportIdMatch = path.match(/^\/api\/admin\/reports\/([a-z0-9_-]+)$/);
-  const animalsIdMatch = path.match(/^\/api\/admin\/animals\/(\d+)$/);
-  const speciesIdMatch = path.match(/^\/api\/admin\/species\/(\d+)$/);
-  const enclosuresIdMatch = path.match(/^\/api\/admin\/enclosures\/(\d+)$/);
-  const eventsIdMatch = path.match(/^\/api\/admin\/events\/(\d+)$/);
-  const ticketTypeIdMatch = path.match(/^\/api\/admin\/ticket-types\/(\d+)$/);
-  const membershipTypeIdMatch = path.match(/^\/api\/admin\/membership-types\/(\d+)$/);
-  const giftShopIdMatch = path.match(/^\/api\/admin\/gift-shops\/(\d+)$/);
-  const foodStandIdMatch = path.match(/^\/api\/admin\/food-stands\/(\d+)$/);
-  const workersIdMatch = path.match(/^\/api\/admin\/workers\/(\d+)$/);
-
-  if (path === '/api/admin/reports' && method === 'GET')
-    return await adminListReports();
-  if (reportIdMatch && method === 'GET')
-    return await adminGetReport(reportIdMatch[1]);
-
-  if (path === '/api/admin/species' && method === 'GET')
-    return await adminListSpecies();
-  if (path === '/api/admin/species' && method === 'POST')
-    return await adminCreateSpecies(req);
-  if (speciesIdMatch && method === 'PUT')
-    return await adminUpdateSpecies(req, Number(speciesIdMatch[1]));
-  if (speciesIdMatch && method === 'DELETE')
-    return await adminDeleteSpecies(Number(speciesIdMatch[1]));
-  if (path === '/api/admin/enclosures' && method === 'GET')
-    return await adminListEnclosures();
-  if (path === '/api/admin/enclosures' && method === 'POST')
-    return await adminCreateEnclosure(req);
-  if (enclosuresIdMatch && method === 'PUT')
-    return await adminUpdateEnclosure(req, Number(enclosuresIdMatch[1]));
-  if (enclosuresIdMatch && method === 'DELETE')
-    return await adminDeleteEnclosure(Number(enclosuresIdMatch[1]));
-  if (path === '/api/admin/ticket-types' && method === 'POST')
-    return await adminCreateTicketType(req);
-  if (path === '/api/admin/ticket-types' && method === 'GET')
-    return await adminListTicketTypes();
-  if (ticketTypeIdMatch && method === 'PUT')
-    return await adminUpdateTicketType(req, Number(ticketTypeIdMatch[1]));
-  if (ticketTypeIdMatch && method === 'DELETE')
-    return await adminDeleteTicketType(Number(ticketTypeIdMatch[1]));
-  if (path === '/api/admin/membership-types' && method === 'POST')
-    return await adminCreateMembershipType(req);
-  if (path === '/api/admin/membership-types' && method === 'GET')
-    return await adminListMembershipTypes();
-  if (membershipTypeIdMatch && method === 'PUT')
-    return await adminUpdateMembershipType(req, Number(membershipTypeIdMatch[1]));
-  if (membershipTypeIdMatch && method === 'DELETE')
-    return await adminDeleteMembershipType(Number(membershipTypeIdMatch[1]));
-  if (path === '/api/admin/animals' && method === 'POST')
-    return await adminCreateAnimal(req);
-  if (path === '/api/admin/animals' && method === 'GET')
-    return await adminListAnimals();
-  if (animalsIdMatch && method === 'PUT')
-    return await adminUpdateAnimal(req, Number(animalsIdMatch[1]));
-  if (animalsIdMatch && method === 'DELETE')
-    return await adminDeleteAnimal(Number(animalsIdMatch[1]));
-  if (path === '/api/admin/events' && method === 'POST')
-    return await adminCreateEvent(req);
-  if (path === '/api/admin/events' && method === 'GET')
-    return await adminListEvents();
-  if (eventsIdMatch && method === 'PUT')
-    return await adminUpdateEvent(req, Number(eventsIdMatch[1]));
-  if (eventsIdMatch && method === 'DELETE')
-    return await adminDeleteEvent(Number(eventsIdMatch[1]));
-  if (path === '/api/admin/gift-shops' && method === 'POST')
-    return await adminCreateGiftShop(req);
-  if (path === '/api/admin/gift-shops' && method === 'GET')
-    return await adminListGiftShops();
-  if (giftShopIdMatch && method === 'PUT')
-    return await adminUpdateGiftShop(req, Number(giftShopIdMatch[1]));
-  if (giftShopIdMatch && method === 'DELETE')
-    return await adminDeleteGiftShop(Number(giftShopIdMatch[1]));
-  if (path === '/api/admin/food-stands' && method === 'POST')
-    return await adminCreateFoodStand(req);
-  if (path === '/api/admin/food-stands' && method === 'GET')
-    return await adminListFoodStands();
-  if (foodStandIdMatch && method === 'PUT')
-    return await adminUpdateFoodStand(req, Number(foodStandIdMatch[1]));
-  if (foodStandIdMatch && method === 'DELETE')
-    return await adminDeleteFoodStand(Number(foodStandIdMatch[1]));
-  if (path === '/api/admin/workers' && method === 'POST')
-    return await adminCreateWorker(req);
-  if (path === '/api/admin/workers' && method === 'GET')
-    return await adminListWorkers();
-  if (workersIdMatch && method === 'PUT')
-    return await adminUpdateWorker(req, Number(workersIdMatch[1]));
-  if (workersIdMatch && method === 'DELETE')
-    return await adminDeleteWorker(Number(workersIdMatch[1]));
-
-  return { data: { error: 'Not found' }, status: 404 };
-}
-
-const ADMIN_REPORTS = [
-  {
-    id: 'animal_health_summary',
-    label: 'Animal health summary',
-    description: 'Latest vet visit + total vet spend per animal.',
-    view: 'v_animal_health_summary',
-  },
-  {
-    id: 'revenue_breakdown_by_venue',
-    label: 'Revenue breakdown by venue',
-    description: 'Total revenue per venue + top product by quantity sold.',
-    view: 'v_revenue_breakdown_by_venue',
-  },
-  {
-    id: 'worker_workload',
-    label: 'Worker workload',
-    description: 'Counts of feeding schedules, vet records, and events per worker.',
-    view: 'v_worker_workload',
-  },
-];
-
-async function adminListReports() {
-  return {
-    data: ADMIN_REPORTS.map(({ id, label, description }) => ({ id, label, description })),
-    status: 200,
-  };
-}
-
-async function adminGetReport(reportId) {
-  const def = ADMIN_REPORTS.find((r) => r.id === reportId);
-  if (!def) return { data: { error: 'Unknown report' }, status: 404 };
-
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(`SELECT * FROM ${def.view} LIMIT 500`);
-    const columns =
-      Array.isArray(rows) && rows.length > 0 && rows[0] && typeof rows[0] === 'object'
-        ? Object.keys(rows[0])
-        : [];
-    return { data: { report: { id: def.id, label: def.label }, columns, rows }, status: 200 };
-  } catch (err) {
-    console.error('adminGetReport:', err);
-    return { data: { error: 'Failed to load report' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-function isFkConstraintError(err) {
-  return err?.code === 'ER_ROW_IS_REFERENCED_2' || err?.code === 'ER_NO_REFERENCED_ROW_2';
-}
-
-async function readJsonBody(req) {
-  try {
-    return await readBody(req);
-  } catch {
-    return null;
-  }
-}
-
-function requirePositiveId(id, label) {
-  if (!Number.isFinite(id) || id <= 0) {
-    return { data: { error: `Invalid ${label} id` }, status: 400 };
-  }
-  return null;
-}
-
-async function adminUpdateSpecies(req, speciesId) {
-  const bad = requirePositiveId(speciesId, 'species');
-  if (bad) return bad;
-
-  const body = await readJsonBody(req);
-  if (!body) return { data: { error: 'Invalid JSON' }, status: 400 };
-
-  const { common_name, scientific_name, conservation_status, diet_type } = body || {};
-  if (!common_name || !scientific_name) {
-    return { data: { error: 'Missing common_name or scientific_name' }, status: 400 };
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT species_id FROM species WHERE species_id = ? AND is_active = 1', [speciesId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Species not found' }, status: 404 };
-    }
-    await conn.execute(
-      `UPDATE species
-       SET common_name = ?, scientific_name = ?, conservation_status = ?, diet_type = ?
-       WHERE species_id = ?`,
-      [
-        String(common_name).trim(),
-        String(scientific_name).trim(),
-        conservation_status != null ? String(conservation_status).trim() : null,
-        diet_type != null ? String(diet_type).trim() : null,
-        speciesId,
-      ],
-    );
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminUpdateSpecies:', err);
-    return { data: { error: 'Failed to update species' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminUpdateEnclosure(req, enclosureId) {
-  const bad = requirePositiveId(enclosureId, 'enclosure');
-  if (bad) return bad;
-
-  const body = await readJsonBody(req);
-  if (!body) return { data: { error: 'Invalid JSON' }, status: 400 };
-
-  const { name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost } = body || {};
-  if (!name || !enclosure_type || capacity == null || !location_zone || maintenance_cost == null) {
-    return {
-      data: { error: 'Missing required fields: name, enclosure_type, capacity, location_zone, maintenance_cost' },
-      status: 400,
-    };
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1', [enclosureId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Enclosure not found' }, status: 404 };
-    }
-    await conn.execute(
-      `UPDATE Enclosure
-       SET name = ?, enclosure_type = ?, capacity = ?, current_occupancy = ?, location_zone = ?, maintenance_cost = ?
-       WHERE enclosure_id = ?`,
-      [
-        String(name).trim(),
-        String(enclosure_type).trim(),
-        Number(capacity),
-        current_occupancy != null ? Number(current_occupancy) : 0,
-        String(location_zone).trim(),
-        Number(maintenance_cost),
-        enclosureId,
-      ],
-    );
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminUpdateEnclosure:', err);
-    return { data: { error: 'Failed to update enclosure' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminUpdateTicketType(req, ticketTypeId) {
-  const bad = requirePositiveId(ticketTypeId, 'ticket type');
-  if (bad) return bad;
-
-  const body = await readJsonBody(req);
-  if (!body) return { data: { error: 'Invalid JSON' }, status: 400 };
-
-  const { name, price, valid_days, description } = body || {};
-  if (!name || price == null || valid_days == null) {
-    return { data: { error: 'Missing required fields: name, price, valid_days' }, status: 400 };
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT ticket_type_id FROM ticket_type WHERE ticket_type_id = ? AND is_active = 1', [ticketTypeId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Ticket type not found' }, status: 404 };
-    }
-    await conn.execute(
-      `UPDATE ticket_type
-       SET name = ?, price = ?, valid_days = ?, description = ?
-       WHERE ticket_type_id = ?`,
-      [
-        String(name).trim(),
-        Number(price),
-        Number(valid_days),
-        description != null ? String(description).trim() : null,
-        ticketTypeId,
-      ],
-    );
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminUpdateTicketType:', err);
-    return { data: { error: 'Failed to update ticket type' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminUpdateMembershipType(req, membershipTypeId) {
-  const bad = requirePositiveId(membershipTypeId, 'membership type');
-  if (bad) return bad;
-
-  const body = await readJsonBody(req);
-  if (!body) return { data: { error: 'Invalid JSON' }, status: 400 };
-
-  const { name, price, duration_months, benefits } = body || {};
-  if (!name || price == null || duration_months == null) {
-    return { data: { error: 'Missing required fields: name, price, duration_months' }, status: 400 };
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT membership_type_id FROM membership_type WHERE membership_type_id = ? AND is_active = 1', [membershipTypeId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Membership type not found' }, status: 404 };
-    }
-    await conn.execute(
-      `UPDATE membership_type
-       SET name = ?, price = ?, duration_months = ?, benefits = ?
-       WHERE membership_type_id = ?`,
-      [
-        String(name).trim(),
-        Number(price),
-        Number(duration_months),
-        benefits != null ? String(benefits).trim() : null,
-        membershipTypeId,
-      ],
-    );
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminUpdateMembershipType:', err);
-    return { data: { error: 'Failed to update membership type' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminUpdateAnimal(req, animalId) {
-  const bad = requirePositiveId(animalId, 'animal');
-  if (bad) return bad;
-
-  const body = await readJsonBody(req);
-  if (!body) return { data: { error: 'Invalid JSON' }, status: 400 };
-
-  const { enclosure_id, name, common_name, scientific_name, birth_date, sex, health_status, weight } = body || {};
-  if (!enclosure_id || !name) {
-    return { data: { error: 'Missing required fields: enclosure_id, name' }, status: 400 };
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT animal_id FROM Animal WHERE animal_id = ? AND is_active = 1', [animalId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Animal not found' }, status: 404 };
-    }
-    const [enclosureRows] = await conn.execute(
-      'SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1',
-      [Number(enclosure_id)],
-    );
-    if (!Array.isArray(enclosureRows) || enclosureRows.length === 0) {
-      return { data: { error: 'Enclosure not found' }, status: 404 };
-    }
-    await conn.execute(
-      `UPDATE Animal
-       SET enclosure_id = ?, name = ?, common_name = ?, scientific_name = ?, birth_date = ?, sex = ?, health_status = ?, weight = ?
-       WHERE animal_id = ?`,
-      [
-        Number(enclosure_id),
-        String(name).trim(),
-        common_name != null ? String(common_name).trim() : null,
-        scientific_name != null ? String(scientific_name).trim() : null,
-        birth_date ? String(birth_date).trim() : null,
-        sex != null && String(sex).trim() ? String(sex).trim() : null,
-        health_status != null && String(health_status).trim() ? String(health_status).trim() : null,
-        weight != null && weight !== '' ? Number(weight) : null,
-        animalId,
-      ],
-    );
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminUpdateAnimal:', err);
-    return { data: { error: 'Failed to update animal' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminUpdateEvent(req, eventId) {
-  const bad = requirePositiveId(eventId, 'event');
-  if (bad) return bad;
-
-  const body = await readJsonBody(req);
-  if (!body) return { data: { error: 'Invalid JSON' }, status: 400 };
-
-  const { enclosure_id, name, description, event_datetime, duration_minutes } = body || {};
-  if (!enclosure_id || !name || !event_datetime || duration_minutes == null) {
-    return { data: { error: 'Missing required fields: enclosure_id, name, event_datetime, duration_minutes' }, status: 400 };
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT event_id FROM Event WHERE event_id = ? AND is_active = 1', [eventId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Event not found' }, status: 404 };
-    }
-    const [enclosureRows] = await conn.execute(
-      'SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1',
-      [Number(enclosure_id)],
-    );
-    if (!Array.isArray(enclosureRows) || enclosureRows.length === 0) {
-      return { data: { error: 'Enclosure not found' }, status: 404 };
-    }
-    await conn.execute(
-      `UPDATE Event
-       SET enclosure_id = ?, name = ?, description = ?, event_datetime = ?, duration_minutes = ?
-       WHERE event_id = ?`,
-      [
-        Number(enclosure_id),
-        String(name).trim(),
-        description != null ? String(description).trim() : null,
-        event_datetime,
-        Number(duration_minutes),
-        eventId,
-      ],
-    );
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminUpdateEvent:', err);
-    return { data: { error: 'Failed to update event' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminUpdateGiftShop(req, giftShopId) {
-  const bad = requirePositiveId(giftShopId, 'gift shop');
-  if (bad) return bad;
-
-  const body = await readJsonBody(req);
-  if (!body) return { data: { error: 'Invalid JSON' }, status: 400 };
-
-  const { name, location, opening_time, closing_time } = body || {};
-  if (!name || !location || !opening_time || !closing_time) {
-    return { data: { error: 'Missing required fields: name, location, opening_time, closing_time' }, status: 400 };
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT gift_shop_id FROM GiftShop WHERE gift_shop_id = ? AND is_active = 1', [giftShopId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Gift shop not found' }, status: 404 };
-    }
-    await conn.execute(
-      `UPDATE GiftShop
-       SET name = ?, location = ?, opening_time = ?, closing_time = ?
-       WHERE gift_shop_id = ?`,
-      [
-        String(name).trim(),
-        String(location).trim(),
-        opening_time,
-        closing_time,
-        giftShopId,
-      ],
-    );
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminUpdateGiftShop:', err);
-    return { data: { error: 'Failed to update gift shop' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminUpdateFoodStand(req, foodStandId) {
-  const bad = requirePositiveId(foodStandId, 'food stand');
-  if (bad) return bad;
-
-  const body = await readJsonBody(req);
-  if (!body) return { data: { error: 'Invalid JSON' }, status: 400 };
-
-  const { name, location, opening_time, closing_time } = body || {};
-  if (!name || !location || !opening_time || !closing_time) {
-    return { data: { error: 'Missing required fields: name, location, opening_time, closing_time' }, status: 400 };
-  }
-
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT food_stand_id FROM FoodStand WHERE food_stand_id = ? AND is_active = 1', [foodStandId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Food stand not found' }, status: 404 };
-    }
-    await conn.execute(
-      `UPDATE FoodStand
-       SET name = ?, location = ?, opening_time = ?, closing_time = ?
-       WHERE food_stand_id = ?`,
-      [
-        String(name).trim(),
-        String(location).trim(),
-        opening_time,
-        closing_time,
-        foodStandId,
-      ],
-    );
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminUpdateFoodStand:', err);
-    return { data: { error: 'Failed to update food stand' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminUpdateWorker(req, workerId) {
-  const bad = requirePositiveId(workerId, 'worker');
-  if (bad) return bad;
-
-  const body = await readJsonBody(req);
-  if (!body) return { data: { error: 'Invalid JSON' }, status: 400 };
-
-  const { first_name, last_name, email, role, hire_date, salary } = body || {};
-  if (!first_name || !last_name || !email || !hire_date || salary == null) {
-    return { data: { error: 'Missing required fields: first_name, last_name, email, hire_date, salary' }, status: 400 };
-  }
-
-  const jobRole = role === 'admin' ? 'admin' : role === 'vet' ? 'vet' : 'worker';
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT worker_id FROM Worker WHERE worker_id = ? AND is_active = 1', [workerId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Worker not found' }, status: 404 };
-    }
-
-    await conn.beginTransaction();
-    await conn.execute(
-      `UPDATE Worker
-       SET first_name = ?, last_name = ?, role = ?, hire_date = ?, salary = ?
-       WHERE worker_id = ?`,
-      [
-        String(first_name).trim(),
-        String(last_name).trim(),
-        jobRole,
-        (hire_date && String(hire_date).trim()) || null,
-        Number(salary),
-        workerId,
-      ],
-    );
-    await conn.execute(
-      `UPDATE UserAccount
-       SET email = ?, role = ?
-       WHERE worker_id = ?`,
-      [
-        String(email).trim().toLowerCase(),
-        jobRole,
-        workerId,
-      ],
-    );
-    await conn.commit();
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    try { await conn.rollback(); } catch {}
-    console.error('adminUpdateWorker:', err);
-    return { data: { error: 'Failed to update worker' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminDeleteSpecies(speciesId) {
-  if (!Number.isFinite(speciesId) || speciesId <= 0) {
-    return { data: { error: 'Invalid species id' }, status: 400 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT species_id FROM species WHERE species_id = ? AND is_active = 1', [speciesId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Species not found' }, status: 404 };
-    }
-    await conn.execute('UPDATE species SET is_active = 0 WHERE species_id = ?', [speciesId]);
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminDeleteSpecies:', err);
-    return { data: { error: 'Failed to deactivate species' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminDeleteEnclosure(enclosureId) {
-  if (!Number.isFinite(enclosureId) || enclosureId <= 0) {
-    return { data: { error: 'Invalid enclosure id' }, status: 400 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1', [enclosureId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Enclosure not found' }, status: 404 };
-    }
-    const [[animalRefs]] = await conn.execute(
-      'SELECT COUNT(*) AS cnt FROM Animal WHERE enclosure_id = ? AND is_active = 1',
-      [enclosureId],
-    );
-    const [[eventRefs]] = await conn.execute(
-      'SELECT COUNT(*) AS cnt FROM Event WHERE enclosure_id = ? AND is_active = 1',
-      [enclosureId],
-    );
-    const [[workerRefs]] = await conn.execute(
-      'SELECT COUNT(*) AS cnt FROM Worker WHERE enclosure_id = ? AND is_active = 1',
-      [enclosureId],
-    );
-    if (animalRefs.cnt > 0 || eventRefs.cnt > 0 || workerRefs.cnt > 0) {
-      return { data: { error: 'Cannot deactivate enclosure: it has active animals/workers/events assigned.' }, status: 409 };
-    }
-    await conn.execute('UPDATE Enclosure SET is_active = 0 WHERE enclosure_id = ?', [enclosureId]);
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminDeleteEnclosure:', err);
-    return { data: { error: 'Failed to deactivate enclosure' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminListTicketTypes() {
+async function listEvents() {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
-      'SELECT ticket_type_id, name, price, valid_days, description FROM ticket_type WHERE is_active = 1 ORDER BY name',
+      'SELECT event_id, name, description, event_datetime, duration_minutes FROM Event ORDER BY event_datetime',
     );
     return { data: rows, status: 200 };
   } catch (err) {
-    console.error('adminListTicketTypes:', err);
-    return { data: { error: 'Failed to list ticket types' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminDeleteTicketType(ticketTypeId) {
-  if (!Number.isFinite(ticketTypeId) || ticketTypeId <= 0) {
-    return { data: { error: 'Invalid ticket type id' }, status: 400 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT ticket_type_id FROM ticket_type WHERE ticket_type_id = ? AND is_active = 1', [ticketTypeId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Ticket type not found' }, status: 404 };
-    }
-    await conn.execute('UPDATE ticket_type SET is_active = 0 WHERE ticket_type_id = ?', [ticketTypeId]);
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminDeleteTicketType:', err);
-    return { data: { error: 'Failed to deactivate ticket type' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminListMembershipTypes() {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      'SELECT membership_type_id, name, price, duration_months, benefits FROM membership_type WHERE is_active = 1 ORDER BY name',
-    );
-    return { data: rows, status: 200 };
-  } catch (err) {
-    console.error('adminListMembershipTypes:', err);
-    return { data: { error: 'Failed to list membership types' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminDeleteMembershipType(membershipTypeId) {
-  if (!Number.isFinite(membershipTypeId) || membershipTypeId <= 0) {
-    return { data: { error: 'Invalid membership type id' }, status: 400 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT membership_type_id FROM membership_type WHERE membership_type_id = ? AND is_active = 1', [membershipTypeId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Membership type not found' }, status: 404 };
-    }
-    await conn.execute('UPDATE membership_type SET is_active = 0 WHERE membership_type_id = ?', [membershipTypeId]);
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminDeleteMembershipType:', err);
-    return { data: { error: 'Failed to deactivate membership type' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminListEvents() {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT ev.event_id, ev.name, ev.description, ev.event_datetime, ev.duration_minutes, ev.enclosure_id, e.name AS enclosure_name
-       FROM Event ev
-       JOIN Enclosure e ON e.enclosure_id = ev.enclosure_id
-       WHERE ev.is_active = 1 AND e.is_active = 1
-       ORDER BY ev.event_datetime DESC, ev.event_id DESC`,
-    );
-    return { data: rows, status: 200 };
-  } catch (err) {
-    console.error('adminListEvents:', err);
+    console.error('listEvents:', err);
     return { data: { error: 'Failed to list events' }, status: 500 };
   } finally {
     conn.release();
   }
 }
 
-async function adminDeleteEvent(eventId) {
-  if (!Number.isFinite(eventId) || eventId <= 0) {
-    return { data: { error: 'Invalid event id' }, status: 400 };
-  }
+async function getEvent(eventId) {
   const conn = await pool.getConnection();
   try {
-    const [existing] = await conn.execute('SELECT event_id FROM Event WHERE event_id = ? AND is_active = 1', [eventId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
+    const [rows] = await conn.execute(
+      'SELECT e.event_id, e.name, e.description, e.event_datetime, e.duration_minutes, enc.name AS enclosure_name FROM Event e LEFT JOIN Enclosure enc ON e.enclosure_id = enc.enclosure_id WHERE e.event_id = ?',
+      [eventId],
+    );
+    if (rows.length === 0) {
       return { data: { error: 'Event not found' }, status: 404 };
     }
-    await conn.execute('UPDATE Event SET is_active = 0 WHERE event_id = ?', [eventId]);
-    return { data: { success: true }, status: 200 };
+    return { data: rows[0], status: 200 };
   } catch (err) {
-    console.error('adminDeleteEvent:', err);
-    return { data: { error: 'Failed to deactivate event' }, status: 500 };
+    console.error('getEvent:', err);
+    return { data: { error: 'Failed to load event' }, status: 500 };
   } finally {
     conn.release();
   }
 }
 
-async function adminListGiftShops() {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      'SELECT gift_shop_id, name, location, opening_time, closing_time FROM GiftShop WHERE is_active = 1 ORDER BY name',
-    );
-    return { data: rows, status: 200 };
-  } catch (err) {
-    console.error('adminListGiftShops:', err);
-    return { data: { error: 'Failed to list gift shops' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
 
-async function adminDeleteGiftShop(giftShopId) {
-  if (!Number.isFinite(giftShopId) || giftShopId <= 0) {
-    return { data: { error: 'Invalid gift shop id' }, status: 400 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT gift_shop_id FROM GiftShop WHERE gift_shop_id = ? AND is_active = 1', [giftShopId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Gift shop not found' }, status: 404 };
-    }
-    await conn.execute('UPDATE GiftShop SET is_active = 0 WHERE gift_shop_id = ?', [giftShopId]);
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminDeleteGiftShop:', err);
-    return { data: { error: 'Failed to deactivate gift shop' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
+async function handleAdmin(req, url) {
+  const forbidden = await requireAdmin(req);
+  if (forbidden) return forbidden;
 
-async function adminListFoodStands() {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      'SELECT food_stand_id, name, location, opening_time, closing_time FROM FoodStand WHERE is_active = 1 ORDER BY name',
-    );
-    return { data: rows, status: 200 };
-  } catch (err) {
-    console.error('adminListFoodStands:', err);
-    return { data: { error: 'Failed to list food stands' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
+  const path = url.pathname;
+  const method = req.method;
 
-async function adminDeleteFoodStand(foodStandId) {
-  if (!Number.isFinite(foodStandId) || foodStandId <= 0) {
-    return { data: { error: 'Invalid food stand id' }, status: 400 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT food_stand_id FROM FoodStand WHERE food_stand_id = ? AND is_active = 1', [foodStandId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Food stand not found' }, status: 404 };
-    }
-    await conn.execute('UPDATE FoodStand SET is_active = 0 WHERE food_stand_id = ?', [foodStandId]);
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('adminDeleteFoodStand:', err);
-    return { data: { error: 'Failed to deactivate food stand' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
+  if (path === '/api/admin/species' && method === 'GET')
+    return await adminListSpecies();
+  if (path === '/api/admin/species' && method === 'POST')
+    return await adminCreateSpecies(req);
+  if (path === '/api/admin/enclosures' && method === 'GET')
+    return await adminListEnclosures();
+  if (path === '/api/admin/enclosures' && method === 'POST')
+    return await adminCreateEnclosure(req);
+  if (path === '/api/admin/ticket-types' && method === 'POST')
+    return await adminCreateTicketType(req);
+  if (path === '/api/admin/membership-types' && method === 'POST')
+    return await adminCreateMembershipType(req);
+  if (path === '/api/admin/animals' && method === 'POST')
+    return await adminCreateAnimal(req);
+  if (path === '/api/admin/events' && method === 'POST')
+    return await adminCreateEvent(req);
+  if (path === '/api/admin/gift-shops' && method === 'POST')
+    return await adminCreateGiftShop(req);
+  if (path === '/api/admin/food-stands' && method === 'POST')
+    return await adminCreateFoodStand(req);
+  if (path === '/api/admin/workers' && method === 'POST')
+    return await adminCreateWorker(req);
 
-async function adminListWorkers() {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT w.worker_id, w.first_name, w.last_name, w.role, w.hire_date, w.salary,
-              ua.email, ua.username
-       FROM Worker w
-       LEFT JOIN UserAccount ua ON ua.worker_id = w.worker_id AND ua.is_active = 1
-       WHERE w.is_active = 1
-       ORDER BY w.last_name, w.first_name`,
-    );
-    return { data: rows, status: 200 };
-  } catch (err) {
-    console.error('adminListWorkers:', err);
-    return { data: { error: 'Failed to list workers' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminDeleteWorker(workerId) {
-  if (!Number.isFinite(workerId) || workerId <= 0) {
-    return { data: { error: 'Invalid worker id' }, status: 400 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute('SELECT worker_id FROM Worker WHERE worker_id = ? AND is_active = 1', [workerId]);
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Worker not found' }, status: 404 };
-    }
-    await conn.beginTransaction();
-    await conn.execute('UPDATE Worker SET is_active = 0 WHERE worker_id = ?', [workerId]);
-    await conn.execute('UPDATE UserAccount SET is_active = 0 WHERE worker_id = ?', [workerId]);
-    await conn.commit();
-    for (const [sid, s] of sessions.entries()) {
-      if (s?.worker_id === workerId) sessions.delete(sid);
-    }
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    try { await conn.rollback(); } catch {}
-    console.error('adminDeleteWorker:', err);
-    return { data: { error: 'Failed to deactivate worker' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminListAnimals() {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT a.animal_id, a.name, a.common_name, a.scientific_name, a.birth_date, a.sex, a.health_status, a.weight,
-              a.enclosure_id, e.name AS enclosure_name
-       FROM Animal a
-       JOIN Enclosure e ON e.enclosure_id = a.enclosure_id
-       WHERE a.is_active = 1 AND e.is_active = 1
-       ORDER BY a.name`,
-    );
-    return { data: rows, status: 200 };
-  } catch (err) {
-    console.error('adminListAnimals:', err);
-    return { data: { error: 'Failed to list animals' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function adminDeleteAnimal(animalId) {
-  if (!Number.isFinite(animalId) || animalId <= 0) {
-    return { data: { error: 'Invalid animal id' }, status: 400 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [existing] = await conn.execute(
-      'SELECT animal_id, enclosure_id FROM Animal WHERE animal_id = ? AND is_active = 1',
-      [animalId],
-    );
-    if (!Array.isArray(existing) || existing.length === 0) {
-      return { data: { error: 'Animal not found' }, status: 404 };
-    }
-    await conn.beginTransaction();
-    await conn.execute('UPDATE Animal SET is_active = 0 WHERE animal_id = ?', [animalId]);
-    await conn.execute(
-      'UPDATE Enclosure SET current_occupancy = GREATEST(current_occupancy - 1, 0) WHERE enclosure_id = ?',
-      [existing[0].enclosure_id],
-    );
-    await conn.commit();
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    try { await conn.rollback(); } catch {}
-    console.error('adminDeleteAnimal:', err);
-    return { data: { error: 'Failed to deactivate animal' }, status: 500 };
-  } finally {
-    conn.release();
-  }
+  return { data: { error: 'Not found' }, status: 404 };
 }
 
 async function adminListSpecies() {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
-      'SELECT species_id, common_name, scientific_name, conservation_status, diet_type FROM species WHERE is_active = 1 ORDER BY common_name',
+      'SELECT species_id, common_name, scientific_name FROM species ORDER BY common_name',
     );
     return { data: rows, status: 200 };
   } catch (err) {
@@ -2273,7 +1083,7 @@ async function adminListEnclosures() {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
-      'SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost FROM Enclosure WHERE is_active = 1 ORDER BY name',
+      'SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost FROM Enclosure ORDER BY name',
     );
     return { data: rows, status: 200 };
   } finally {
@@ -2359,13 +1169,6 @@ async function adminCreateAnimal(req) {
   }
   const conn = await pool.getConnection();
   try {
-    const [enclosureRows] = await conn.execute(
-      'SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1',
-      [Number(enclosure_id)],
-    );
-    if (!Array.isArray(enclosureRows) || enclosureRows.length === 0) {
-      return { data: { error: 'Enclosure not found' }, status: 404 };
-    }
     const [r] = await conn.execute(
       `INSERT INTO Animal (enclosure_id, common_name, scientific_name, name, birth_date, sex, health_status, weight)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -2416,13 +1219,6 @@ async function adminCreateEvent(req) {
   if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(eventDt)) eventDt += ':00';
   const conn = await pool.getConnection();
   try {
-    const [enclosureRows] = await conn.execute(
-      'SELECT enclosure_id FROM Enclosure WHERE enclosure_id = ? AND is_active = 1',
-      [Number(enclosure_id)],
-    );
-    if (!Array.isArray(enclosureRows) || enclosureRows.length === 0) {
-      return { data: { error: 'Enclosure not found' }, status: 404 };
-    }
     const [r] = await conn.execute(
       `INSERT INTO Event (enclosure_id, name, description, event_datetime, duration_minutes)
        VALUES (?, ?, ?, ?, ?)`,
@@ -2616,7 +1412,7 @@ async function adminCreateWorker(req) {
       status: 400,
     };
   }
-  const jobRole = role === 'admin' ? 'admin' : role === 'vet' ? 'vet' : 'worker';
+  const jobRole = role === 'admin' ? 'admin' : 'worker';
   const conn = await pool.getConnection();
   try {
     const [r] = await conn.execute(
@@ -2650,294 +1446,6 @@ async function adminCreateWorker(req) {
     }
     console.error('adminCreateWorker:', err);
     return { data: { error: 'Failed to create worker' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-// ── Vet routes ──────────────────────────────────────────────────────────────
-
-async function handleVet(req, url) {
-  const forbidden = await requireVet(req);
-  if (forbidden) return forbidden;
-
-  const session = getSession(req);
-  const path = url.pathname;
-  const method = req.method;
-
-  const animalRecordsMatch = path.match(/^\/api\/vet\/animals\/(\d+)\/records$/);
-  const animalHealthMatch = path.match(/^\/api\/vet\/animals\/(\d+)\/health$/);
-  const vetRecordIdMatch = path.match(/^\/api\/vet\/records\/(\d+)$/);
-  const feedingScheduleIdMatch = path.match(/^\/api\/vet\/feeding-schedules\/(\d+)$/);
-
-  if (path === '/api/vet/animals' && method === 'GET')
-    return vetListAnimals();
-  if (animalRecordsMatch && method === 'GET')
-    return vetGetAnimalRecords(Number(animalRecordsMatch[1]));
-  if (animalRecordsMatch && method === 'POST')
-    return vetCreateRecord(req, Number(animalRecordsMatch[1]), session.worker_id);
-  if (animalHealthMatch && method === 'PUT')
-    return vetUpdateAnimalHealth(req, Number(animalHealthMatch[1]));
-  if (vetRecordIdMatch && method === 'PUT')
-    return vetUpdateRecord(req, Number(vetRecordIdMatch[1]));
-  if (vetRecordIdMatch && method === 'DELETE')
-    return vetDeleteRecord(Number(vetRecordIdMatch[1]));
-  if (path === '/api/vet/feeding-schedules' && method === 'GET')
-    return vetListFeedingSchedules();
-  if (path === '/api/vet/feeding-schedules' && method === 'POST')
-    return vetCreateFeedingSchedule(req, session.worker_id);
-  if (feedingScheduleIdMatch && method === 'DELETE')
-    return vetDeleteFeedingSchedule(Number(feedingScheduleIdMatch[1]));
-
-  return { data: { error: 'Not found' }, status: 404 };
-}
-
-async function vetListAnimals() {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT a.animal_id, a.name, a.common_name AS species_name, a.scientific_name,
-              a.health_status, a.birth_date, a.sex, a.weight,
-              e.name AS enclosure_name, e.location_zone,
-              (SELECT COUNT(*) FROM VetRecord vr WHERE vr.animal_id = a.animal_id) AS vet_record_count,
-              (SELECT MAX(vr2.visit_date) FROM VetRecord vr2 WHERE vr2.animal_id = a.animal_id) AS last_vet_visit
-       FROM Animal a
-       JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
-       WHERE a.is_active = 1 AND e.is_active = 1
-       ORDER BY a.common_name, a.name`,
-    );
-    return {
-      data: rows.map(r => ({
-        ...r,
-        birth_date: fmtDate(r.birth_date),
-        last_vet_visit: fmtDate(r.last_vet_visit),
-      })),
-      status: 200,
-    };
-  } catch (err) {
-    console.error('vetListAnimals:', err);
-    return { data: { error: 'Failed to list animals' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function vetGetAnimalRecords(animalId) {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT vr.vet_record_id, vr.visit_date, vr.diagnosis, vr.treatment, vr.notes, vr.cost,
-              w.first_name, w.last_name
-       FROM VetRecord vr
-       LEFT JOIN Worker w ON vr.worker_id = w.worker_id AND w.is_active = 1
-       JOIN Animal a ON a.animal_id = vr.animal_id
-       WHERE vr.animal_id = ?
-         AND a.is_active = 1
-       ORDER BY vr.visit_date DESC`,
-      [animalId],
-    );
-    return {
-      data: rows.map(r => ({ ...r, visit_date: fmtDate(r.visit_date) })),
-      status: 200,
-    };
-  } catch (err) {
-    console.error('vetGetAnimalRecords:', err);
-    return { data: { error: 'Failed to load vet records' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function vetCreateRecord(req, animalId, workerId) {
-  let body;
-  try {
-    body = await readBody(req);
-  } catch {
-    return { data: { error: 'Invalid JSON' }, status: 400 };
-  }
-  const { visit_date, diagnosis, treatment, notes, cost } = body || {};
-  if (!visit_date || !diagnosis) {
-    return { data: { error: 'Missing required fields: visit_date, diagnosis' }, status: 400 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [animals] = await conn.execute(
-      'SELECT animal_id FROM Animal WHERE animal_id = ? AND is_active = 1',
-      [animalId],
-    );
-    if (!Array.isArray(animals) || animals.length === 0) {
-      return { data: { error: 'Animal not found' }, status: 404 };
-    }
-    const [r] = await conn.execute(
-      `INSERT INTO VetRecord (animal_id, worker_id, visit_date, diagnosis, treatment, notes, cost)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [
-        animalId,
-        workerId || null,
-        visit_date,
-        String(diagnosis).trim(),
-        treatment ? String(treatment).trim() : null,
-        notes ? String(notes).trim() : null,
-        cost != null && cost !== '' ? Number(cost) : null,
-      ],
-    );
-    return { data: { success: true, vet_record_id: r.insertId }, status: 201 };
-  } catch (err) {
-    console.error('vetCreateRecord:', err);
-    return { data: { error: 'Failed to create vet record' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function vetUpdateRecord(req, recordId) {
-  let body;
-  try {
-    body = await readBody(req);
-  } catch {
-    return { data: { error: 'Invalid JSON' }, status: 400 };
-  }
-  const { visit_date, diagnosis, treatment, notes, cost } = body || {};
-  if (!visit_date || !diagnosis) {
-    return { data: { error: 'Missing required fields: visit_date, diagnosis' }, status: 400 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [r] = await conn.execute(
-      `UPDATE VetRecord SET visit_date=?, diagnosis=?, treatment=?, notes=?, cost=? WHERE vet_record_id=?`,
-      [
-        visit_date,
-        String(diagnosis).trim(),
-        treatment ? String(treatment).trim() : null,
-        notes ? String(notes).trim() : null,
-        cost != null && cost !== '' ? Number(cost) : null,
-        recordId,
-      ],
-    );
-    if (r.affectedRows === 0) return { data: { error: 'Record not found' }, status: 404 };
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('vetUpdateRecord:', err);
-    return { data: { error: 'Failed to update vet record' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function vetDeleteRecord(recordId) {
-  const conn = await pool.getConnection();
-  try {
-    await conn.execute('DELETE FROM VetRecord WHERE vet_record_id = ?', [recordId]);
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('vetDeleteRecord:', err);
-    return { data: { error: 'Failed to delete vet record' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function vetUpdateAnimalHealth(req, animalId) {
-  let body;
-  try {
-    body = await readBody(req);
-  } catch {
-    return { data: { error: 'Invalid JSON' }, status: 400 };
-  }
-  const { health_status } = body || {};
-  if (!health_status) {
-    return { data: { error: 'Missing required field: health_status' }, status: 400 };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [r] = await conn.execute(
-      'UPDATE Animal SET health_status = ? WHERE animal_id = ? AND is_active = 1',
-      [String(health_status).trim(), animalId],
-    );
-    if (r.affectedRows === 0) return { data: { error: 'Animal not found' }, status: 404 };
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('vetUpdateAnimalHealth:', err);
-    return { data: { error: 'Failed to update health status' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function vetListFeedingSchedules() {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT fs.feeding_schedule_id, fs.feeding_time, fs.food_type, fs.quantity, fs.frequency,
-              a.name AS animal_name, a.common_name AS species_name, a.animal_id,
-              w.first_name, w.last_name
-       FROM FeedingSchedule fs
-       JOIN Animal a ON fs.animal_id = a.animal_id
-       LEFT JOIN Worker w ON fs.worker_id = w.worker_id AND w.is_active = 1
-       WHERE a.is_active = 1
-       ORDER BY a.name, fs.feeding_time`,
-    );
-    return { data: rows, status: 200 };
-  } catch (err) {
-    console.error('vetListFeedingSchedules:', err);
-    return { data: { error: 'Failed to list feeding schedules' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function vetCreateFeedingSchedule(req, workerId) {
-  let body;
-  try {
-    body = await readBody(req);
-  } catch {
-    return { data: { error: 'Invalid JSON' }, status: 400 };
-  }
-  const { animal_id, feeding_time, food_type, quantity, frequency } = body || {};
-  if (!animal_id || !feeding_time || !food_type || !frequency) {
-    return {
-      data: { error: 'Missing required fields: animal_id, feeding_time, food_type, frequency' },
-      status: 400,
-    };
-  }
-  const conn = await pool.getConnection();
-  try {
-    const [animals] = await conn.execute(
-      'SELECT animal_id FROM Animal WHERE animal_id = ? AND is_active = 1',
-      [Number(animal_id)],
-    );
-    if (!Array.isArray(animals) || animals.length === 0) {
-      return { data: { error: 'Animal not found' }, status: 404 };
-    }
-    const [r] = await conn.execute(
-      `INSERT INTO FeedingSchedule (animal_id, worker_id, feeding_time, food_type, quantity, frequency)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-      [
-        Number(animal_id),
-        workerId || null,
-        feeding_time,
-        String(food_type).trim(),
-        quantity != null && quantity !== '' ? Number(quantity) : null,
-        String(frequency).trim(),
-      ],
-    );
-    return { data: { success: true, feeding_schedule_id: r.insertId }, status: 201 };
-  } catch (err) {
-    console.error('vetCreateFeedingSchedule:', err);
-    return { data: { error: 'Failed to create feeding schedule' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function vetDeleteFeedingSchedule(scheduleId) {
-  const conn = await pool.getConnection();
-  try {
-    await conn.execute('DELETE FROM FeedingSchedule WHERE feeding_schedule_id = ?', [scheduleId]);
-    return { data: { success: true }, status: 200 };
-  } catch (err) {
-    console.error('vetDeleteFeedingSchedule:', err);
-    return { data: { error: 'Failed to delete feeding schedule' }, status: 500 };
   } finally {
     conn.release();
   }

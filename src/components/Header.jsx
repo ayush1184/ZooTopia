@@ -1,9 +1,8 @@
 import { useState, useEffect, useRef } from 'react'
-import { useNavigate, useLocation, Link } from 'react-router-dom'
-import { Menu, X, LogOut, Settings, Stethoscope, BarChart3 } from 'lucide-react'
+import { useNavigate, Link } from 'react-router-dom'
+import { Menu, X, LogOut, Settings } from 'lucide-react'
 
 const USER_STORAGE_KEY = 'zootopia_user'
-const AUTH_CHANGED_EVENT = 'zootopia-auth-changed'
 
 function getInitials(username) {
   if (!username || !username.length) return '?'
@@ -17,16 +16,21 @@ function getInitials(username) {
 const navLinks = [
   {
     label: 'Visit',
-    href: '/visit',
+    href: '#visit',
     children: [
-      { label: 'Plan Your Visit', href: '/visit' },
-      { label: 'Tickets', href: '/visit#tickets' },
-      { label: 'Membership', href: '/visit#membership' },
+      { label: 'Plan Your Visit', href: '#visit' },
+      { label: 'Tickets', href: '#tickets' },
+      { label: 'Hours & Information', href: '#hours' },
     ],
   },
   {
     label: 'Animals',
     href: '/animals',
+    children: [
+      { label: 'All Animals', href: '/animals' },
+      { label: 'Featured Species', href: '#featured-animals' },
+      { label: 'Animal Encounters', href: '#animal-encounters' },
+    ],
   },
   {
     label: 'Enclosures',
@@ -41,16 +45,30 @@ const navLinks = [
     href: '/giftshops',
   },
   {
+    label: 'Experiences',
+    href: '#experiences',
+    children: [
+      { label: 'Keeper Talks', href: '#experiences' },
+      { label: 'Behind the Scenes', href: '#behind-the-scenes' },
+      { label: 'Family Activities', href: '#family-activities' },
+    ],
+  },
+  {
     label: 'Events',
-    href: '#events',
+    href: '/events',
+    children: [
+      { label: 'Upcoming Events', href: '#events' },
+      { label: 'Seasonal Events', href: '#seasonal-events' },
+      { label: 'Private Events', href: '#private-events' },
+    ],
   },
   {
     label: 'Support',
     href: '#support',
     children: [
       { label: 'Donate', href: '#donate' },
-      { label: 'Hours & Information', href: '/visit#hours' },
-      { label: 'Contact Us', href: '/visit#contact' },
+      { label: 'Membership', href: '#membership' },
+      { label: 'Contact Us', href: '#contact' },
     ],
   },
 ]
@@ -247,7 +265,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
   )
 }
 
-function SignUpModal({ isOpen, onClose, onSignUpSuccess }) {
+function SignUpModal({ isOpen, onClose }) {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState(null)
 
@@ -283,7 +301,6 @@ function SignUpModal({ isOpen, onClose, onSignUpSuccess }) {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
-        credentials: 'include',
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -291,7 +308,6 @@ function SignUpModal({ isOpen, onClose, onSignUpSuccess }) {
         return
       }
       form.reset()
-      onSignUpSuccess?.(data)
       onClose()
     } catch {
       setError('Unable to reach server. Please try again.')
@@ -450,7 +466,6 @@ function SignUpModal({ isOpen, onClose, onSignUpSuccess }) {
 
 export default function Header() {
   const navigate = useNavigate()
-  const location = useLocation()
   const [mobileOpen, setMobileOpen] = useState(false)
   const [signInOpen, setSignInOpen] = useState(false)
   const [signUpOpen, setSignUpOpen] = useState(false)
@@ -468,43 +483,7 @@ export default function Header() {
   useEffect(() => {
     if (user) localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user))
     else localStorage.removeItem(USER_STORAGE_KEY)
-    window.dispatchEvent(new Event(AUTH_CHANGED_EVENT))
   }, [user])
-
-  useEffect(() => {
-    const syncUserFromStorage = () => {
-      const usersEqual = (a, b) => JSON.stringify(a) === JSON.stringify(b)
-      try {
-        const s = localStorage.getItem(USER_STORAGE_KEY)
-        const nextUser = s ? JSON.parse(s) : null
-        setUser((prevUser) => (usersEqual(prevUser, nextUser) ? prevUser : nextUser))
-      } catch {
-        setUser((prevUser) => (prevUser == null ? prevUser : null))
-      }
-    }
-    window.addEventListener('storage', syncUserFromStorage)
-    window.addEventListener(AUTH_CHANGED_EVENT, syncUserFromStorage)
-    return () => {
-      window.removeEventListener('storage', syncUserFromStorage)
-      window.removeEventListener(AUTH_CHANGED_EVENT, syncUserFromStorage)
-    }
-  }, [])
-
-  useEffect(() => {
-    if (user) return
-    if (location.pathname === '/signin') {
-      setSignUpOpen(false)
-      setSignInOpen(true)
-      return
-    }
-    if (location.pathname === '/signup') {
-      setSignInOpen(false)
-      setSignUpOpen(true)
-      return
-    }
-    setSignInOpen(false)
-    setSignUpOpen(false)
-  }, [location.pathname, user])
 
   useEffect(() => {
     if (!avatarOpen) return
@@ -571,26 +550,6 @@ export default function Header() {
                     <p className="text-xs text-muted-foreground capitalize">{user.role}</p>
                   </div>
                   <div className="flex flex-col shrink-0">
-                    {user.role === 'vet' && (
-                      <button
-                        type="button"
-                        onClick={() => { setAvatarOpen(false); navigate('/vet-dashboard') }}
-                        className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-foreground hover:bg-muted transition-colors"
-                      >
-                        <Stethoscope size={16} className="shrink-0" aria-hidden />
-                        <span>Vet Dashboard</span>
-                      </button>
-                    )}
-                    {user.role === 'admin' && (
-                      <button
-                        type="button"
-                        onClick={() => { setAvatarOpen(false); navigate('/admin/reports') }}
-                        className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-foreground hover:bg-muted transition-colors"
-                      >
-                        <BarChart3 size={16} className="shrink-0" aria-hidden />
-                        <span>Admin Reports</span>
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={handleOpenSettings}
@@ -755,26 +714,6 @@ export default function Header() {
                       <p className="text-xs text-muted-foreground capitalize">{user.role}</p>
                     </div>
                   </div>
-                  {user.role === 'vet' && (
-                    <button
-                      type="button"
-                      className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
-                      onClick={() => { setMobileOpen(false); navigate('/vet-dashboard') }}
-                    >
-                      <Stethoscope size={18} />
-                      Vet Dashboard
-                    </button>
-                  )}
-                  {user.role === 'admin' && (
-                    <button
-                      type="button"
-                      className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
-                      onClick={() => { setMobileOpen(false); navigate('/admin/reports') }}
-                    >
-                      <BarChart3 size={18} />
-                      Admin Reports
-                    </button>
-                  )}
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
@@ -817,34 +756,11 @@ export default function Header() {
 
       <SignInModal
         isOpen={signInOpen}
-        onClose={() => {
-          setSignInOpen(false)
-          if (location.pathname === '/signin') navigate('/')
-        }}
-        onOpenSignUp={() => {
-          setSignInOpen(false)
-          if (location.pathname === '/signin') {
-            navigate('/signup')
-          } else {
-            setSignUpOpen(true)
-          }
-        }}
-        onSignInSuccess={(data) => {
-          setUser(data)
-          if (location.pathname === '/signin' || location.pathname === '/signup') navigate('/')
-        }}
+        onClose={() => setSignInOpen(false)}
+        onOpenSignUp={() => { setSignInOpen(false); setSignUpOpen(true) }}
+        onSignInSuccess={(data) => setUser(data)}
       />
-      <SignUpModal
-        isOpen={signUpOpen}
-        onClose={() => {
-          setSignUpOpen(false)
-          if (location.pathname === '/signup') navigate('/')
-        }}
-        onSignUpSuccess={(data) => {
-          setUser(data)
-          if (location.pathname === '/signin' || location.pathname === '/signup') navigate('/')
-        }}
-      />
+      <SignUpModal isOpen={signUpOpen} onClose={() => setSignUpOpen(false)} />
     </header>
   )
 }
