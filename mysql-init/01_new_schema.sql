@@ -69,7 +69,8 @@ CREATE TABLE Enclosure (
     capacity            INT               NOT NULL,
     current_occupancy   INT               NOT NULL DEFAULT 0,
     location_zone       VARCHAR(100)      NOT NULL,
-    maintenance_cost    DECIMAL(10,2)     NOT NULL
+    maintenance_cost    DECIMAL(10,2)     NOT NULL,
+    is_active           TINYINT(1)        NOT NULL DEFAULT 1
 ) ENGINE=InnoDB;
 
 CREATE TABLE GiftShop (
@@ -77,7 +78,8 @@ CREATE TABLE GiftShop (
     name            VARCHAR(255)      NOT NULL,
     location        VARCHAR(255)      NOT NULL,
     opening_time    TIME              NOT NULL,
-    closing_time    TIME              NOT NULL
+    closing_time    TIME              NOT NULL,
+    is_active       TINYINT(1)        NOT NULL DEFAULT 1
 ) ENGINE=InnoDB;
 
 CREATE TABLE FoodStand (
@@ -85,7 +87,8 @@ CREATE TABLE FoodStand (
     name            VARCHAR(255)      NOT NULL,
     location        VARCHAR(255)      NOT NULL,
     opening_time    TIME              NOT NULL,
-    closing_time    TIME              NOT NULL
+    closing_time    TIME              NOT NULL,
+    is_active       TINYINT(1)        NOT NULL DEFAULT 1
 ) ENGINE=InnoDB;
 
 CREATE TABLE Worker (
@@ -97,6 +100,7 @@ CREATE TABLE Worker (
     role            VARCHAR(100)     NOT NULL,
     hire_date       DATE             NOT NULL,
     salary          DECIMAL(10,2)    NOT NULL,
+    is_active       TINYINT(1)       NOT NULL DEFAULT 1,
     CONSTRAINT fk_worker_supervisor
         FOREIGN KEY (supervisor_id) REFERENCES Worker(worker_id)
         ON UPDATE CASCADE ON DELETE SET NULL,
@@ -120,7 +124,8 @@ CREATE TABLE species (
     common_name         VARCHAR(255)      NOT NULL,
     scientific_name     VARCHAR(255)      NOT NULL,
     conservation_status VARCHAR(100),
-    diet_type           VARCHAR(100)
+    diet_type           VARCHAR(100),
+    is_active           TINYINT(1)      NOT NULL DEFAULT 1
 ) ENGINE=InnoDB;
 
 CREATE TABLE Animal (
@@ -133,6 +138,7 @@ CREATE TABLE Animal (
     sex             CHAR(1),
     health_status   VARCHAR(100),
     weight          DECIMAL(10,2),
+    is_active       TINYINT(1)      NOT NULL DEFAULT 1,
     CONSTRAINT fk_animal_enclosure
         FOREIGN KEY (enclosure_id) REFERENCES Enclosure(enclosure_id)
         ON UPDATE CASCADE ON DELETE RESTRICT
@@ -209,7 +215,8 @@ CREATE TABLE ticket_type (
     name           VARCHAR(255)     NOT NULL,
     price          DECIMAL(10,2),
     valid_days     INT,
-    description    TEXT
+    description    TEXT,
+    is_active      TINYINT(1)     NOT NULL DEFAULT 1
 ) ENGINE=InnoDB;
 
 CREATE TABLE membership_type (
@@ -217,7 +224,8 @@ CREATE TABLE membership_type (
     name                 VARCHAR(255) NOT NULL,
     price                DECIMAL(10,2),
     duration_months      INT,
-    benefits             TEXT
+    benefits             TEXT,
+    is_active            TINYINT(1)   NOT NULL DEFAULT 1
 ) ENGINE=InnoDB;
 
 -- =========================
@@ -279,6 +287,7 @@ CREATE TABLE Event (
     description      TEXT,
     event_datetime   DATETIME      NOT NULL,
     duration_minutes INT           NOT NULL,
+    is_active        TINYINT(1)    NOT NULL DEFAULT 1,
     CONSTRAINT fk_event_enclosure
         FOREIGN KEY (enclosure_id) REFERENCES Enclosure(enclosure_id)
         ON UPDATE CASCADE ON DELETE RESTRICT
@@ -412,7 +421,9 @@ LEFT JOIN (
   SELECT animal_id, SUM(COALESCE(cost, 0)) AS total_vet_spend
   FROM VetRecord
   GROUP BY animal_id
-) total ON total.animal_id = a.animal_id;
+) total ON total.animal_id = a.animal_id
+WHERE a.is_active = 1
+  AND e.is_active = 1;
 DROP VIEW IF EXISTS v_revenue_breakdown_by_venue;
 CREATE VIEW v_revenue_breakdown_by_venue AS
 WITH sales AS (
@@ -429,9 +440,13 @@ WITH sales AS (
     SUM(ti.quantity * ti.product_price) AS product_revenue
   FROM `Transaction` t
   JOIN `TransactionItem` ti ON ti.transaction_id = t.transaction_id
-  LEFT JOIN GiftShop gs ON gs.gift_shop_id = t.gift_shop_id
-  LEFT JOIN FoodStand fs ON fs.food_stand_id = t.food_stand_id
-  WHERE t.gift_shop_id IS NOT NULL OR t.food_stand_id IS NOT NULL
+  LEFT JOIN GiftShop gs ON gs.gift_shop_id = t.gift_shop_id AND gs.is_active = 1
+  LEFT JOIN FoodStand fs ON fs.food_stand_id = t.food_stand_id AND fs.is_active = 1
+  WHERE (t.gift_shop_id IS NOT NULL OR t.food_stand_id IS NOT NULL)
+    AND (
+      (t.gift_shop_id IS NOT NULL AND gs.gift_shop_id IS NOT NULL)
+      OR (t.food_stand_id IS NOT NULL AND fs.food_stand_id IS NOT NULL)
+    )
   GROUP BY
     CASE
       WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop'
@@ -505,5 +520,21 @@ LEFT JOIN (
 LEFT JOIN (
   SELECT enclosure_id, COUNT(*) AS events_count
   FROM Event
+  WHERE is_active = 1
   GROUP BY enclosure_id
-) ev_cnt ON ev_cnt.enclosure_id = w.enclosure_id;
+) ev_cnt ON ev_cnt.enclosure_id = w.enclosure_id
+WHERE w.is_active = 1;
+
+-- =========================
+-- Migration helper for existing databases
+-- =========================
+-- Run these once on existing DBs created before soft-delete support:
+-- ALTER TABLE Enclosure ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1;
+-- ALTER TABLE GiftShop ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1;
+-- ALTER TABLE FoodStand ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1;
+-- ALTER TABLE Worker ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1;
+-- ALTER TABLE species ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1;
+-- ALTER TABLE Animal ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1;
+-- ALTER TABLE Event ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1;
+-- ALTER TABLE ticket_type ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1;
+-- ALTER TABLE membership_type ADD COLUMN is_active TINYINT(1) NOT NULL DEFAULT 1;

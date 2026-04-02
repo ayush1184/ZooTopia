@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import AdminSection from '../components/AdminSection'
 
 const USER_STORAGE_KEY = 'zootopia_user'
+const AUTH_CHANGED_EVENT = 'zootopia-auth-changed'
 
 // Extract YYYY-MM-DD from any date string without timezone shift
 function toDateInputValue(dateStr) {
@@ -228,7 +229,8 @@ export default function SettingsPage() {
         return
       }
       localStorage.removeItem(USER_STORAGE_KEY)
-      navigate('/')
+      window.dispatchEvent(new Event(AUTH_CHANGED_EVENT))
+      navigate('/signin')
     } catch {
       setDeleteError('Unable to reach server. Please try again.')
     } finally {

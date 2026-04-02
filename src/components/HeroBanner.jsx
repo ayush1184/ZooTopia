@@ -25,7 +25,7 @@ const slides = [
     subtitle: 'Family fun',
     title: 'Memories That Last',
     cta: 'Get Membership',
-    ctaHref: '#membership',
+    ctaHref: '/visit#membership',
   },
 ]
 

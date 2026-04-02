@@ -36,10 +36,6 @@ export default function LiveDisplays() {
                   alt=""
                   className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
                 />
-               {/*<span className="absolute bottom-2 left-2 bg-red-600 text-white text-xs font-semibold px-2 py-0.5 rounded">
-                  LIVE
-                </span>
-                */}
               </div>
               <div className="p-3">
                 <h3 className="font-heading text-base font-bold text-foreground text-center">{cam.name}</h3>

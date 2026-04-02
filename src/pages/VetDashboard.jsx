@@ -328,6 +328,7 @@ function AnimalsTab() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [filter, setFilter] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all') // all | healthy | sick | injured | under observation | recovering | unknown
 
   useEffect(() => {
     let cancelled = false
@@ -348,15 +349,23 @@ function AnimalsTab() {
     return () => { cancelled = true }
   }, [])
 
-  const filtered = animals.filter(a => {
-    if (!filter) return true
-    const q = filter.toLowerCase()
-    return (
-      a.name?.toLowerCase().includes(q) ||
-      a.species_name?.toLowerCase().includes(q) ||
-      a.health_status?.toLowerCase().includes(q) ||
-      a.enclosure_name?.toLowerCase().includes(q)
-    )
+  const filtered = animals.filter((a) => {
+    const q = filter.trim().toLowerCase()
+    const matchesQuery = !q
+      ? true
+      : (
+          a.name?.toLowerCase().includes(q) ||
+          a.species_name?.toLowerCase().includes(q)
+        )
+
+    const hs = String(a.health_status ?? '').trim().toLowerCase()
+    const matchesStatus = statusFilter === 'all'
+      ? true
+      : statusFilter === 'unknown'
+        ? !hs
+        : hs === statusFilter
+
+    return matchesQuery && matchesStatus
   })
 
   if (loading) return (
@@ -370,14 +379,28 @@ function AnimalsTab() {
 
   return (
     <div>
-      <div className="mb-4 flex items-center gap-3">
+      <div className="mb-4 flex flex-col sm:flex-row sm:items-center gap-3">
         <input
           type="text"
           value={filter}
           onChange={e => setFilter(e.target.value)}
-          className="flex-1 max-w-sm px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
-          placeholder="Filter by name, species, health status…"
+          className="w-full sm:flex-1 sm:max-w-sm px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
+          placeholder="Search by animal name or species…"
         />
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value)}
+          className="w-full sm:w-56 px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
+          aria-label="Filter animals by health status"
+        >
+          <option value="all">All health statuses</option>
+          <option value="healthy">Healthy</option>
+          <option value="sick">Sick</option>
+          <option value="injured">Injured</option>
+          <option value="under observation">Under observation</option>
+          <option value="recovering">Recovering</option>
+          <option value="unknown">Unknown</option>
+        </select>
         <span className="text-sm text-muted-foreground shrink-0">{filtered.length} animal{filtered.length !== 1 ? 's' : ''}</span>
       </div>
 

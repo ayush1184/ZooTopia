@@ -6,6 +6,7 @@ import LiveDisplays from './components/LiveDisplays'
 import PromoGrid from './components/PromoGrid'
 import Footer from './components/Footer'
 import SettingsPage from './pages/SettingsPage'
+import VisitPage from './pages/VisitPage'
 import AnimalsPage from './pages/AnimalsPage'
 import FeaturedSpeciesPage from './pages/FeaturedSpeciesPage'
 import AnimalEncountersPage from './pages/AnimalEncountersPage'
@@ -22,24 +23,27 @@ import FoodStandPage from './pages/FoodStandPage'
 import TransactionsPage from './pages/TransactionsPage'
 import WorkerTransactionsPage from './pages/WorkerTransactionsPage'
 import VetDashboard from './pages/VetDashboard'
+import AdminReportsPage from './pages/AdminReportsPage'
 
 function App() {
+  const homeElement = (
+    <>
+      <HeroBanner/>
+      <ZooHoursBar/>
+      <LiveDisplays/>
+      <PromoGrid/>
+    </>
+  )
+
   return (
     <div className="min-h-screen bg-background">
       <Header />
       <main>
         <Routes>
-          <Route
-            path="/"
-            element={
-              <>
-                <HeroBanner/>
-                <ZooHoursBar/>
-                <LiveDisplays/>
-                <PromoGrid/>
-              </>
-            }
-          />
+          <Route path="/" element={homeElement} />
+          <Route path="/signin" element={homeElement} />
+          <Route path="/signup" element={homeElement} />
+          <Route path="/visit" element={<VisitPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/animals/featured" element={<FeaturedSpeciesPage />} />
           <Route path="/animals/encounters" element={<AnimalEncountersPage />} />
@@ -62,6 +66,7 @@ function App() {
           <Route path="/worker-transactions" element={<WorkerTransactionsPage />} />
           <Route path="/worker-transaction" element={<WorkerTransactionsPage />} />
           <Route path="/vet-dashboard" element={<VetDashboard />} />
+          <Route path="/admin/reports" element={<AdminReportsPage />} />
         </Routes>
       </main>
       <Footer />
