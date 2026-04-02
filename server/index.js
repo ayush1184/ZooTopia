@@ -210,6 +210,12 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(res, response.data, response.status);
     return;
   }
+  if (url.pathname === '/api/tickets' && req.method === 'GET') {
+    const response = await listTickets();
+    jsonResponse(res, response.data, response.status);
+    return;
+  }
+
   
   const eventIdMatch = url.pathname.match(/^\/api\/events\/(\d+)$/);
   if (eventIdMatch && req.method === 'GET') {
@@ -987,6 +993,21 @@ async function getEvent(eventId) {
   } catch (err) {
     console.error('getEvent:', err);
     return { data: { error: 'Failed to load event' }, status: 500 };
+  } finally {
+    conn.release();
+  }
+}
+
+async function listTickets() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      'SELECT ticket_type_id AS ticket_id, name AS age_group, price, valid_days, description FROM ticket_type WHERE is_active = 1 ORDER BY name'
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listTickets:', err);
+    return { data: { error: 'Failed to list ticket types' }, status: 500 };
   } finally {
     conn.release();
   }
