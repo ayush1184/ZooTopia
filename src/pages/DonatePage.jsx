@@ -35,10 +35,20 @@ export default function DonatePage() {
 
   return (
     <main className="min-h-screen bg-background text-foreground">
-      <section className="bg-gradient-to-br from-zoo-dark via-zoo-dark to-zoo-dark/70 text-white">
-        <div className="max-w-7xl mx-auto px-4 py-16 md:py-20">
+      <section className="relative overflow-hidden text-white">
+        <div className="absolute inset-0">
+          <img
+            src="/assets/pexels-jdgromov-6769655.jpg"
+            alt="Zoo visitors enjoying a day at H-Town Zootopia"
+            className="h-full w-full object-cover object-[center_35%]"
+          />
+          <div className="absolute inset-0 bg-black/60" />
+          <div className="absolute inset-0 bg-gradient-to-r from-black/75 via-black/45 to-black/15" />
+        </div>
+
+        <div className="relative max-w-7xl mx-auto px-4 h-[360px] md:h-[420px] flex items-center">
           <div className="max-w-3xl">
-            <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-sm font-medium mb-5">
+            <div className="inline-flex items-center gap-2 rounded-full bg-white/10 px-4 py-1.5 text-sm font-medium mb-5 backdrop-blur-sm ring-1 ring-white/15">
               <HeartHandshake size={16} />
               Support the Zoo
             </div>

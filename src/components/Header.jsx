@@ -15,18 +15,16 @@ function getInitials(username) {
 
 const navLinks = [
   {
-    label: 'Visit',
+    label: 'Tickets',
+    href: '/tickets',
+  },
+  {
+    label: 'Plan Your Visit',
     href: '/visit',
-    children: [
-
-      { label: 'Plan Your Visit', href: '/visit' },
-      { label: 'Tickets', href: '/tickets' },
-    ],
   },
   {
     label: 'Animals',
     href: '/animals',
-    
   },
   {
     label: 'Enclosures',
@@ -40,18 +38,15 @@ const navLinks = [
     label: 'Gift Shops',
     href: '/giftshops',
   },
-  
   {
-
-  label: 'Support',
-  href: '/support',
-  children: [
-    { label: 'Donate', href: '/donate' },
-    { label: 'Membership', href: '/membership' },
-    { label: 'Contact Us', href: '/contact' },
-  ],
-},
-
+    label: 'Support',
+    href: '/support',
+    children: [
+      { label: 'Donate', href: '/donate' },
+      { label: 'Membership', href: '/membership' },
+      { label: 'Contact Us', href: '/contact' },
+    ],
+  },
 ]
 
 function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
@@ -575,7 +570,7 @@ export default function Header() {
               className="w-full h-full object-contain"
             />
           </div>
-          <span className="font-heading text-xl lg:text-2xl font-bold text-foreground tracking-tight">
+          <span className="text-xl lg:text-2xl font-semibold tracking-[0.01em] text-foreground">
             H-TOWN ZOOTOPIA
           </span>
         </a>
@@ -604,7 +599,10 @@ export default function Header() {
                     {user.role === 'vet' && (
                       <button
                         type="button"
-                        onClick={() => { setAvatarOpen(false); navigate('/vet-dashboard') }}
+                        onClick={() => {
+                          setAvatarOpen(false)
+                          navigate('/vet-dashboard')
+                        }}
                         className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-foreground hover:bg-muted transition-colors"
                       >
                         <Stethoscope size={16} className="shrink-0" aria-hidden />
@@ -663,50 +661,52 @@ export default function Header() {
       </div>
 
       <nav className="hidden lg:block bg-zoo-dark h-12" aria-label="Main navigation">
-        <div className="max-w-7xl mx-auto px-4 h-full flex items-center gap-8">
-          {navLinks.map((item) => (
-            <div key={item.label} className="relative group h-full flex items-center">
-              {item.href.startsWith('/') ? (
-                <Link
-                  to={item.href}
-                  className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium h-full flex items-center"
-                >
-                  {item.label}
-                </Link>
-              ) : (
-                <a
-                  href={item.href}
-                  className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium h-full flex items-center"
-                >
-                  {item.label}
-                </a>
-              )}
+        <div className="max-w-7xl mx-auto px-4 h-full flex items-center">
+          <div className="flex items-center gap-8 h-full">
+            {navLinks.map((item) => (
+              <div key={item.label} className="relative group h-full flex items-center">
+                {item.href.startsWith('/') ? (
+                  <Link
+                    to={item.href}
+                    className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium h-full flex items-center"
+                  >
+                    {item.label}
+                  </Link>
+                ) : (
+                  <a
+                    href={item.href}
+                    className="text-zoo-dark-foreground hover:text-secondary transition-colors text-sm font-medium h-full flex items-center"
+                  >
+                    {item.label}
+                  </a>
+                )}
 
-              {item.children && (
-                <div className="absolute left-0 top-full hidden group-hover:block bg-white shadow-lg min-w-[240px] py-2 z-50 rounded-sm">
-                  {item.children.map((child) =>
-                    child.href.startsWith('/') ? (
-                      <Link
-                        key={child.label}
-                        to={child.href}
-                        className="block px-5 py-3 text-sm text-black hover:bg-gray-100 transition-colors"
-                      >
-                        {child.label}
-                      </Link>
-                    ) : (
-                      <a
-                        key={child.label}
-                        href={child.href}
-                        className="block px-5 py-3 text-sm text-black hover:bg-gray-100 transition-colors"
-                      >
-                        {child.label}
-                      </a>
-                    )
-                  )}
-                </div>
-              )}
-            </div>
-          ))}
+                {item.children && (
+                  <div className="absolute left-0 top-full hidden group-hover:block bg-white shadow-lg min-w-[240px] py-2 z-50 rounded-sm">
+                    {item.children.map((child) =>
+                      child.href.startsWith('/') ? (
+                        <Link
+                          key={child.label}
+                          to={child.href}
+                          className="block px-5 py-3 text-sm text-black hover:bg-gray-100 transition-colors"
+                        >
+                          {child.label}
+                        </Link>
+                      ) : (
+                        <a
+                          key={child.label}
+                          href={child.href}
+                          className="block px-5 py-3 text-sm text-black hover:bg-gray-100 transition-colors"
+                        >
+                          {child.label}
+                        </a>
+                      )
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
         </div>
       </nav>
 
@@ -783,7 +783,10 @@ export default function Header() {
                     <button
                       type="button"
                       className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
-                      onClick={() => { setMobileOpen(false); navigate('/vet-dashboard') }}
+                      onClick={() => {
+                        setMobileOpen(false)
+                        navigate('/vet-dashboard')
+                      }}
                     >
                       <Stethoscope size={18} />
                       Vet Dashboard

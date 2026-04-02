@@ -19,7 +19,6 @@ export default function ContactPage() {
     e.preventDefault()
     setSubmitted(true)
 
-    // reset form (optional)
     setForm({
       name: '',
       email: '',
@@ -30,20 +29,20 @@ export default function ContactPage() {
   return (
     <main className="min-h-screen bg-background text-foreground">
       
-      {/* HERO */}
-      <section className="bg-gradient-to-br from-zoo-dark via-zoo-dark to-primary/80 text-white">
+      {/* ✅ BROWN HEADER (MATCHES SUPPORT PAGE) */}
+      <section className="bg-zoo-dark text-zoo-dark-foreground">
         <div className="max-w-7xl mx-auto px-4 py-16 md:py-20">
           <h1 className="font-heading text-4xl md:text-5xl font-bold mb-4">
             Contact Us
           </h1>
-          <p className="max-w-2xl text-white/90 leading-relaxed">
+          <p className="max-w-2xl text-zoo-dark-foreground/90 leading-relaxed">
             Have questions about tickets, memberships, donations, or general info?
             Reach out and we’ll get back to you as soon as possible.
           </p>
         </div>
       </section>
 
-      {/* CONTENT */}
+      {/* CONTENT (UNCHANGED) */}
       <section className="max-w-7xl mx-auto px-4 py-12 md:py-16">
         <div className="grid gap-10 lg:grid-cols-2">
 
@@ -146,6 +145,7 @@ export default function ContactPage() {
               </p>
             </div>
           </div>
+
         </div>
       </section>
 
