@@ -203,6 +203,7 @@ function checkRateLimit({ ip, bucket, max, windowMs }) {
 }
 
 const server = http.createServer(async (req, res) => {
+  try {
   // Handle CORS preflight for all routes
   if (req.method === 'OPTIONS') {
     res.writeHead(204, securityHeaders(req));
@@ -381,6 +382,20 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   jsonResponse(req, res, { error: 'Not found' }, 404);
+  } catch (err) {
+    console.error('Unhandled request error:', err);
+    if (!res.headersSent) {
+      jsonResponse(req, res, { error: 'Internal server error' }, 500);
+    }
+  }
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err);
+  process.exit(1);
 });
 
 server.listen(port, () => {
@@ -513,7 +528,7 @@ async function handleSignup(req) {
       status: 500,
     };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -631,7 +646,7 @@ async function handleSignin(req) {
       status: 500,
     };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -696,7 +711,7 @@ async function handleMe(req) {
     }
     return { data: { error: 'Unauthorized' }, status: 401 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -765,7 +780,7 @@ async function handleUpdateMe(req) {
     console.error('Update me error:', err);
     return { data: { error: 'Update failed. Please try again.' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -799,7 +814,7 @@ async function handleDeleteMe(req) {
     console.error('Delete me error:', err);
     return { data: { error: 'Deletion failed. Please try again.' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -838,7 +853,7 @@ async function requireAdmin(req) {
     }
     return null;
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -862,7 +877,7 @@ async function requireVet(req) {
     }
     return null;
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -883,7 +898,7 @@ async function listAnimals() {
     console.error('listAnimals:', err);
     return { data: { error: 'Failed to list animals' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -909,7 +924,7 @@ async function getAnimal(animalId) {
     console.error('getAnimal:', err);
     return { data: { error: 'Failed to load animal' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -927,7 +942,7 @@ async function listEnclosures() {
     console.error('listEnclosures:', err);
     return { data: { error: 'Failed to list enclosures' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -945,7 +960,7 @@ async function listGiftShops() {
     console.error('listGiftShops:', err);
     return { data: { error: 'Failed to list gift shops' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -963,7 +978,7 @@ async function listFoodStands() {
     console.error('listFoodStands:', err);
     return { data: { error: 'Failed to list food stands' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -988,7 +1003,7 @@ async function listProducts(category) {
     console.error('listProducts:', err);
     return { data: { error: 'Failed to load products' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1095,7 +1110,7 @@ async function createTransaction(req) {
     console.error('createTransaction:', err);
     return { data: { error: 'Failed to create transaction' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1121,7 +1136,7 @@ async function listCustomerMembership(req) {
     console.error('listCustomerMembership:', err);
     return { data: { error: 'Failed to load membership' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1194,7 +1209,7 @@ async function listCustomerTransactions(req) {
     console.error('listCustomerTransactions:', err);
     return { data: { error: 'Failed to load transactions' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1272,7 +1287,7 @@ async function listWorkerTransactions(req) {
     console.error('listWorkerTransactions:', err);
     return { data: { error: 'Failed to load worker transactions' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1319,7 +1334,7 @@ async function getEnclosure(enclosureId) {
     console.error('getEnclosure:', err);
     return { data: { error: 'Failed to load enclosure' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1465,7 +1480,7 @@ async function adminGetReport(reportId) {
     console.error('adminGetReport:', err);
     return { data: { error: 'Failed to load report' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1523,7 +1538,7 @@ async function adminUpdateSpecies(req, speciesId) {
     console.error('adminUpdateSpecies:', err);
     return { data: { error: 'Failed to update species' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1567,7 +1582,7 @@ async function adminUpdateEnclosure(req, enclosureId) {
     console.error('adminUpdateEnclosure:', err);
     return { data: { error: 'Failed to update enclosure' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1606,7 +1621,7 @@ async function adminUpdateTicketType(req, ticketTypeId) {
     console.error('adminUpdateTicketType:', err);
     return { data: { error: 'Failed to update ticket type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1645,7 +1660,7 @@ async function adminUpdateMembershipType(req, membershipTypeId) {
     console.error('adminUpdateMembershipType:', err);
     return { data: { error: 'Failed to update membership type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1695,7 +1710,7 @@ async function adminUpdateAnimal(req, animalId) {
     console.error('adminUpdateAnimal:', err);
     return { data: { error: 'Failed to update animal' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1742,7 +1757,7 @@ async function adminUpdateEvent(req, eventId) {
     console.error('adminUpdateEvent:', err);
     return { data: { error: 'Failed to update event' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1781,7 +1796,7 @@ async function adminUpdateGiftShop(req, giftShopId) {
     console.error('adminUpdateGiftShop:', err);
     return { data: { error: 'Failed to update gift shop' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1820,7 +1835,7 @@ async function adminUpdateFoodStand(req, foodStandId) {
     console.error('adminUpdateFoodStand:', err);
     return { data: { error: 'Failed to update food stand' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1875,7 +1890,7 @@ async function adminUpdateWorker(req, workerId) {
     console.error('adminUpdateWorker:', err);
     return { data: { error: 'Failed to update worker' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1895,7 +1910,7 @@ async function adminDeleteSpecies(speciesId) {
     console.error('adminDeleteSpecies:', err);
     return { data: { error: 'Failed to deactivate species' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1930,7 +1945,7 @@ async function adminDeleteEnclosure(enclosureId) {
     console.error('adminDeleteEnclosure:', err);
     return { data: { error: 'Failed to deactivate enclosure' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1945,7 +1960,7 @@ async function adminListTicketTypes() {
     console.error('adminListTicketTypes:', err);
     return { data: { error: 'Failed to list ticket types' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1965,7 +1980,7 @@ async function adminDeleteTicketType(ticketTypeId) {
     console.error('adminDeleteTicketType:', err);
     return { data: { error: 'Failed to deactivate ticket type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1980,7 +1995,7 @@ async function adminListMembershipTypes() {
     console.error('adminListMembershipTypes:', err);
     return { data: { error: 'Failed to list membership types' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2000,7 +2015,7 @@ async function adminDeleteMembershipType(membershipTypeId) {
     console.error('adminDeleteMembershipType:', err);
     return { data: { error: 'Failed to deactivate membership type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2019,7 +2034,7 @@ async function adminListEvents() {
     console.error('adminListEvents:', err);
     return { data: { error: 'Failed to list events' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2039,7 +2054,7 @@ async function adminDeleteEvent(eventId) {
     console.error('adminDeleteEvent:', err);
     return { data: { error: 'Failed to deactivate event' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2054,7 +2069,7 @@ async function adminListGiftShops() {
     console.error('adminListGiftShops:', err);
     return { data: { error: 'Failed to list gift shops' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2074,7 +2089,7 @@ async function adminDeleteGiftShop(giftShopId) {
     console.error('adminDeleteGiftShop:', err);
     return { data: { error: 'Failed to deactivate gift shop' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2089,7 +2104,7 @@ async function adminListFoodStands() {
     console.error('adminListFoodStands:', err);
     return { data: { error: 'Failed to list food stands' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2109,7 +2124,7 @@ async function adminDeleteFoodStand(foodStandId) {
     console.error('adminDeleteFoodStand:', err);
     return { data: { error: 'Failed to deactivate food stand' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2129,7 +2144,7 @@ async function adminListWorkers() {
     console.error('adminListWorkers:', err);
     return { data: { error: 'Failed to list workers' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2156,7 +2171,7 @@ async function adminDeleteWorker(workerId) {
     console.error('adminDeleteWorker:', err);
     return { data: { error: 'Failed to deactivate worker' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2176,7 +2191,7 @@ async function adminListAnimals() {
     console.error('adminListAnimals:', err);
     return { data: { error: 'Failed to list animals' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2206,7 +2221,7 @@ async function adminDeleteAnimal(animalId) {
     console.error('adminDeleteAnimal:', err);
     return { data: { error: 'Failed to deactivate animal' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2224,7 +2239,7 @@ async function adminListSpecies() {
       status: 500,
     };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2259,7 +2274,7 @@ async function adminCreateSpecies(req) {
     console.error('adminCreateSpecies:', err);
     return { data: { error: 'Failed to create species' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2271,7 +2286,7 @@ async function adminListEnclosures() {
     );
     return { data: rows, status: 200 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2324,7 +2339,7 @@ async function adminCreateEnclosure(req) {
     console.error('adminCreateEnclosure:', err);
     return { data: { error: 'Failed to create enclosure' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2379,7 +2394,7 @@ async function adminCreateAnimal(req) {
     console.error('adminCreateAnimal:', err);
     return { data: { error: 'Failed to create animal' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2433,7 +2448,7 @@ async function adminCreateEvent(req) {
     console.error('adminCreateEvent:', err);
     return { data: { error: 'Failed to create event' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2464,7 +2479,7 @@ async function adminCreateTicketType(req) {
     console.error('adminCreateTicketType:', err);
     return { data: { error: 'Failed to create ticket type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2498,7 +2513,7 @@ async function adminCreateMembershipType(req) {
     console.error('adminCreateMembershipType:', err);
     return { data: { error: 'Failed to create membership type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2535,7 +2550,7 @@ async function adminCreateGiftShop(req) {
     console.error('adminCreateGiftShop:', err);
     return { data: { error: 'Failed to create gift shop' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2572,7 +2587,7 @@ async function adminCreateFoodStand(req) {
     console.error('adminCreateFoodStand:', err);
     return { data: { error: 'Failed to create food stand' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2645,7 +2660,7 @@ async function adminCreateWorker(req) {
     console.error('adminCreateWorker:', err);
     return { data: { error: 'Failed to create worker' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2712,7 +2727,7 @@ async function vetListAnimals() {
     console.error('vetListAnimals:', err);
     return { data: { error: 'Failed to list animals' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2738,7 +2753,7 @@ async function vetGetAnimalRecords(animalId) {
     console.error('vetGetAnimalRecords:', err);
     return { data: { error: 'Failed to load vet records' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2780,7 +2795,7 @@ async function vetCreateRecord(req, animalId, workerId) {
     console.error('vetCreateRecord:', err);
     return { data: { error: 'Failed to create vet record' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2814,7 +2829,7 @@ async function vetUpdateRecord(req, recordId) {
     console.error('vetUpdateRecord:', err);
     return { data: { error: 'Failed to update vet record' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2827,7 +2842,7 @@ async function vetDeleteRecord(recordId) {
     console.error('vetDeleteRecord:', err);
     return { data: { error: 'Failed to delete vet record' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2854,7 +2869,7 @@ async function vetUpdateAnimalHealth(req, animalId) {
     console.error('vetUpdateAnimalHealth:', err);
     return { data: { error: 'Failed to update health status' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2876,7 +2891,7 @@ async function vetListFeedingSchedules() {
     console.error('vetListFeedingSchedules:', err);
     return { data: { error: 'Failed to list feeding schedules' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2920,7 +2935,7 @@ async function vetCreateFeedingSchedule(req, workerId) {
     console.error('vetCreateFeedingSchedule:', err);
     return { data: { error: 'Failed to create feeding schedule' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2933,6 +2948,6 @@ async function vetDeleteFeedingSchedule(scheduleId) {
     console.error('vetDeleteFeedingSchedule:', err);
     return { data: { error: 'Failed to delete feeding schedule' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
