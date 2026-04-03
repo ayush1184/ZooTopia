@@ -15,7 +15,14 @@ const envBase =
     ? import.meta.env.VITE_API_BASE_URL.trim()
     : ''
 
-const base = envBase
+/** @type {boolean} Injected in vite.config when `VERCEL=1` (Vercel builds). */
+const relativeApiForced = __ZTP_RELATIVE_API__
+/** Opt out on Vercel: set VITE_FORCE_DIRECT_API=true if you truly need browser → API host. */
+const forceDirect =
+  typeof import.meta.env.VITE_FORCE_DIRECT_API === 'string' &&
+  import.meta.env.VITE_FORCE_DIRECT_API.trim().toLowerCase() === 'true'
+
+const base = relativeApiForced && !forceDirect ? '' : envBase
 
 export function apiUrl(path) {
   const p = path.startsWith('/') ? path : `/${path}`
