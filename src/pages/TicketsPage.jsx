@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { Ticket, CalendarDays, Minus, Plus } from 'lucide-react'
 
@@ -16,14 +16,64 @@ export default function TicketsPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   /** ticket_id -> quantity (0–MAX_QTY) */
-  const [quantities, setQuantities] = useState({})
+  const [cart, setCart] = useState({})
+  const [checkoutOpen, setCheckoutOpen] = useState(false)
+  const [visitDate, setVisitDate] = useState('')
+  const [orderConfirmed, setOrderConfirmed] = useState(false)
 
-  const qtyFor = (ticketId) => quantities[ticketId] ?? 0
+  const qtyFor = (ticketId) => cart[ticketId] ?? 0
 
   function setQty(ticketId, next) {
     const n = Math.max(0, Math.min(MAX_QTY, Math.floor(Number(next))))
-    setQuantities((prev) => ({ ...prev, [ticketId]: n }))
+    setCart((prev) => ({ ...prev, [ticketId]: n }))
   }
+  
+  function handleCheckoutClick() {
+    setCheckoutOpen(true)
+    setOrderConfirmed(false)
+  }
+
+  function handleConfirmOrder() {
+    setOrderConfirmed(true)
+  }
+  
+  function formatVisitDateDisplay(iso) {
+    if (!iso) return '—'
+    const d = new Date(`${iso}T12:00:00`)
+    if (Number.isNaN(d.getTime())) return iso
+    return d.toLocaleDateString(undefined, {
+      weekday: 'long',
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    })
+  }
+
+  const cartLines = useMemo(() => {
+    return Object.entries(cart)
+      .filter(([, qty]) => qty > 0)
+      .map(([ticketId, quantity]) => {
+        const t = tickets.find((ticket) => String(ticket.ticket_id) === String(ticketId))
+        const name = t?.age_group ?? `Ticket ${ticketId}`
+        const priceNum = t != null && t.price != null && t.price !== '' ? Number(t.price) : NaN
+        const unitPrice = Number.isNaN(priceNum) ? null : priceNum
+        const subtotal = unitPrice != null ? unitPrice * quantity : null
+
+        return {
+          ticketId,
+          name,
+          quantity,
+          unitPrice,
+          subtotal,
+        }
+      })
+  }, [cart, tickets])
+
+  const total = useMemo(() => {
+    return cartLines.reduce((sum, line) => {
+      return sum + (line.subtotal ?? 0)
+    }, 0)
+  }, [cartLines])
 
   useEffect(() => {
     let cancelled = false
@@ -89,8 +139,14 @@ export default function TicketsPage() {
           {tickets.map((t) => {
             const q = qtyFor(t.ticket_id)
             return (
-              <li key={t.ticket_id}>
+              <li key={t.ticket_id} className="relative">
                 <div className="flex h-full flex-col bg-card border border-border rounded-lg hover:border-primary/50 hover:shadow-md transition-all group">
+                {q > 0 && (
+                  <span className="absolute right-3 top-3 z-10 inline-flex min-w-[1.5rem] h-6 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground tabular-nums shadow-sm" aria-label={`${q} in cart`}
+                  >
+                    {q}
+                  </span>
+                )}
                   <Link
                     to={`/tickets/${t.ticket_id}`}
                     className="block flex-1 p-5 pb-4"
@@ -163,6 +219,76 @@ export default function TicketsPage() {
             )
           })}
         </ul>
+      )}
+      {cartLines.map((line) => (
+        <div key={line.ticketId} className="flex justify-between text-sm">
+          {line.name} x {line.quantity}
+          <span>
+            {line.subtotal != null
+              ? `$${line.subtotal.toFixed(2)}`
+              : '—'
+            }
+          </span>
+        </div>
+      ))}
+      <div className="border-t border-border mt-2 pt-2 flex justify-between font-semibold">
+        <span>Total</span>
+        <span>${total.toFixed(2)}</span>
+      </div>
+      <button
+        type="button"
+        className="mt-3 inline-flex h-9 items-center justify-center rounded-sm border border-primary bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+        onClick={handleCheckoutClick}
+      >
+        Checkout
+      </button>
+      {checkoutOpen && (
+        <div className="mt-6 border-t border-border pt-6">
+           <label htmlFor="visit-date" className="block text-sm font-medium text-foreground mb-2">
+            Visit Date
+          </label>
+          <input
+            id="visit-date"
+            type="date"
+            className="h-10 max-w-xs rounded-sm border border-border bg-background px-3 text-sm text-foreground"
+            value={visitDate}
+            onChange={(e) => {
+              setVisitDate(e.target.value)
+              setOrderConfirmed(false)
+            }}
+          />
+          {orderConfirmed && visitDate && (
+             <div className="mt-6 rounded-lg border border-border bg-muted/30 p-4 sm:p-5" role="status">
+              <p className="font-heading text-base font-semibold text-foreground mb-3">Order confirmed</p>
+              <p className="text-sm text-muted-foreground mb-3">
+                Visit date: <span className="text-foreground font-medium">{formatVisitDateDisplay(visitDate)}</span>
+              </p>
+              <ul className="text-sm text-foreground space-y-1 mb-3">
+                {cartLines.map((line) => (
+                  <li key={String(line.ticketId)}>
+                    {line.name} - Qty {line.quantity}
+                    {line.subtotal != null && ` • $${line.subtotal.toFixed(2)}`}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-sm font-semibold text-foreground tabular-nums">
+                Total: ${total.toFixed(2)}
+              </p>
+            </div>
+          )}
+
+          {visitDate && !orderConfirmed && (
+            <div className="mt-4">
+              <button
+                type="button"
+                className="inline-flex h-9 items-center justify-center rounded-sm border border-primary bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90"
+                onClick={handleConfirmOrder}
+              >
+                Confirm Order
+              </button>
+            </div>
+          )}
+        </div>
       )}
 
       <div className="mt-8">
