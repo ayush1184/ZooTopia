@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import AdminSection from '../components/AdminSection'
+import { apiUrl } from '../apiBase'
 
 const USER_STORAGE_KEY = 'zootopia_user'
 const AUTH_CHANGED_EVENT = 'zootopia-auth-changed'
@@ -72,7 +73,7 @@ export default function SettingsPage() {
     let cancelled = false
     async function fetchMe() {
       try {
-        const res = await fetch('/api/me', { credentials: 'include' })
+        const res = await fetch(apiUrl('/api/me'), { credentials: 'include' })
         if (cancelled) return
         if (res.status === 401) {
           setUnauthorized(true)
@@ -104,7 +105,7 @@ export default function SettingsPage() {
       setMembershipLoading(true)
       setMembershipError(null)
       try {
-        const res = await fetch('/api/membership', { credentials: 'include' })
+        const res = await fetch(apiUrl('/api/membership'), { credentials: 'include' })
         if (cancelled) return
 
         if (!res.ok) {
@@ -141,7 +142,7 @@ export default function SettingsPage() {
       setWorkerTransactionsLoading(true)
       setWorkerTransactionsError(null)
       try {
-        const res = await fetch('/api/worker-transactions', { credentials: 'include' })
+        const res = await fetch(apiUrl('/api/worker-transactions'), { credentials: 'include' })
         if (cancelled) return
 
         if (!res.ok) {
@@ -190,7 +191,7 @@ export default function SettingsPage() {
     setSaving(true)
     setSaveError(null)
     try {
-      const res = await fetch('/api/me', {
+      const res = await fetch(apiUrl('/api/me'), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -202,7 +203,7 @@ export default function SettingsPage() {
         return
       }
       // Re-fetch profile to reflect updated values
-      const meRes = await fetch('/api/me', { credentials: 'include' })
+      const meRes = await fetch(apiUrl('/api/me'), { credentials: 'include' })
       if (meRes.ok) {
         const meData = await meRes.json()
         setProfile(meData)
@@ -219,7 +220,7 @@ export default function SettingsPage() {
     setDeleting(true)
     setDeleteError(null)
     try {
-      const res = await fetch('/api/me', {
+      const res = await fetch(apiUrl('/api/me'), {
         method: 'DELETE',
         credentials: 'include',
       })

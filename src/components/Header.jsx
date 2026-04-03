@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
 import { Menu, X, LogOut, Settings, Stethoscope, BarChart3 } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 const USER_STORAGE_KEY = 'zootopia_user'
 const AUTH_CHANGED_EVENT = 'zootopia-auth-changed'
@@ -85,7 +86,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
     setNotice(null)
     setLoading(true)
     try {
-      const res = await fetch('/api/signin', {
+      const res = await fetch(apiUrl('/api/signin'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password, userType }),
@@ -279,7 +280,7 @@ function SignUpModal({ isOpen, onClose, onSignUpSuccess }) {
     setError(null)
     setLoading(true)
     try {
-      const res = await fetch('/api/signup', {
+      const res = await fetch(apiUrl('/api/signup'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -517,7 +518,7 @@ export default function Header() {
 
   async function handleSignOut() {
     try {
-      await fetch('/api/signout', { method: 'POST', credentials: 'include' })
+      await fetch(apiUrl('/api/signout'), { method: 'POST', credentials: 'include' })
     } catch {
       // ignore
     }

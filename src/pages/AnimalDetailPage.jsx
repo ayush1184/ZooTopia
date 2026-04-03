@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { PawPrint, ArrowLeft } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 function Field({ label, value }) {
   return (
@@ -32,7 +33,7 @@ export default function AnimalDetailPage() {
     let cancelled = false
     async function fetchAnimal() {
       try {
-        const res = await fetch(`/api/animals/${id}`, { credentials: 'include' })
+        const res = await fetch(apiUrl(`/api/animals/${id}`), { credentials: 'include' })
         if (cancelled) return
         if (res.status === 404) {
           setError('Animal not found')

@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { Castle, MapPin } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 export default function EnclosuresPage() {
   const [enclosures, setEnclosures] = useState([])
@@ -11,7 +12,7 @@ export default function EnclosuresPage() {
     let cancelled = false
     async function fetchEnclosures() {
       try {
-        const res = await fetch('/api/enclosures', { credentials: 'include' })
+        const res = await fetch(apiUrl('/api/enclosures'), { credentials: 'include' })
         if (cancelled) return
         if (!res.ok) {
           const data = await res.json().catch(() => ({}))

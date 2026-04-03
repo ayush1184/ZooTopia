@@ -9,6 +9,18 @@ const SESSION_COOKIE_NAME = 'sid';
 const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
 const isProduction = process.env.NODE_ENV === 'production';
 
+// Use SESSION_SAME_SITE=none when the SPA is on a different site than the API (e.g. Vercel → api.…).
+// Browsers require SameSite=None for credentialed cross-site fetch; None implies Secure.
+const SESSION_SAME_SITE =
+  String(process.env.SESSION_SAME_SITE || 'lax').toLowerCase() === 'none' ? 'None' : 'Lax';
+
+function sessionCookieParts(nameValue, maxAgeDirective) {
+  const parts = [nameValue, 'Path=/', 'HttpOnly', `SameSite=${SESSION_SAME_SITE}`];
+  if (SESSION_SAME_SITE === 'None' || isProduction) parts.push('Secure');
+  parts.push(maxAgeDirective);
+  return parts.filter(Boolean);
+}
+
 // Admin UI triggers many GETs; counting them in the same bucket as writes caused 429s during normal use.
 // When enabled, only POST/PUT/PATCH/DELETE are limited; GETs (dropdown data) are excluded.
 // Opt-in: RATE_LIMIT_ADMIN_ENABLED=true (and optional RATE_LIMIT_ADMIN_MAX). Force off: RATE_LIMIT_ADMIN_DISABLED=true
@@ -91,20 +103,33 @@ function readBody(req) {
   });
 }
 
-const CORS_ORIGIN = process.env.CORS_ORIGIN || 'https://zoo.ayushkrsingh.work';
+// Comma-separated list (e.g. production site + Vercel preview URLs) for browser clients
+// that call the API from a different origin than the static frontend.
+const CORS_ORIGINS = (process.env.CORS_ORIGIN || 'https://zoo.ayushkrsingh.work')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
 
-const SECURITY_HEADERS = {
-  'Access-Control-Allow-Origin': CORS_ORIGIN,
-  'Access-Control-Allow-Credentials': 'true',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'strict-origin-when-cross-origin',
-};
+function corsAllowOrigin(req) {
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && CORS_ORIGINS.includes(origin)) return origin;
+  return CORS_ORIGINS[0] || '*';
+}
 
-function jsonResponse(res, data, status = 200, extraHeaders = {}) {
-  const headers = { 'Content-Type': 'application/json', ...SECURITY_HEADERS, ...extraHeaders };
+function securityHeaders(req) {
+  return {
+    'Access-Control-Allow-Origin': corsAllowOrigin(req),
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+  };
+}
+
+function jsonResponse(req, res, data, status = 200, extraHeaders = {}) {
+  const headers = { 'Content-Type': 'application/json', ...securityHeaders(req), ...extraHeaders };
   res.writeHead(status, headers);
   res.end(JSON.stringify(data));
 }
@@ -180,7 +205,7 @@ function checkRateLimit({ ip, bucket, max, windowMs }) {
 const server = http.createServer(async (req, res) => {
   // Handle CORS preflight for all routes
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, SECURITY_HEADERS);
+    res.writeHead(204, securityHeaders(req));
     res.end();
     return;
   }
@@ -197,6 +222,7 @@ const server = http.createServer(async (req, res) => {
     });
     if (!rl.allowed) {
       jsonResponse(
+        req,
         res,
         { error: 'Too many requests' },
         429,
@@ -214,6 +240,7 @@ const server = http.createServer(async (req, res) => {
     });
     if (!rl.allowed) {
       jsonResponse(
+        req,
         res,
         { error: 'Too many requests' },
         429,
@@ -235,6 +262,7 @@ const server = http.createServer(async (req, res) => {
     });
     if (!rl.allowed) {
       jsonResponse(
+        req,
         res,
         { error: 'Too many requests' },
         429,
@@ -246,113 +274,113 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/api/signup' && req.method === 'POST') {
     const response = await handleSignup(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/signin' && req.method === 'POST') {
     const response = await handleSignin(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/me' && req.method === 'GET') {
     const response = await handleMe(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/me' && req.method === 'PUT') {
     const response = await handleUpdateMe(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/me' && req.method === 'DELETE') {
     const response = await handleDeleteMe(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/signout' && req.method === 'POST') {
     const response = await handleSignout(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/animals' && req.method === 'GET') {
     const response = await listAnimals();
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   const animalsIdMatch = url.pathname.match(/^\/api\/animals\/(\d+)$/);
   if (animalsIdMatch && req.method === 'GET') {
     const response = await getAnimal(Number(animalsIdMatch[1]));
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/enclosures' && req.method === 'GET') {
     const response = await listEnclosures();
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   const enclosureIdMatch = url.pathname.match(/^\/api\/enclosures\/(\d+)$/);
   if (enclosureIdMatch && req.method === 'GET') {
     const response = await getEnclosure(Number(enclosureIdMatch[1]));
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/gift-shops' && req.method === 'GET') {
     const response = await listGiftShops();
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/membership' && req.method === 'GET') {
     const response = await listCustomerMembership(req);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/transactions' && req.method === 'GET') {
     const response = await listCustomerTransactions(req);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/worker-transactions' && req.method === 'GET') {
     const response = await listWorkerTransactions(req);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/food-stands' && req.method === 'GET') {
     const response = await listFoodStands();
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/products' && req.method === 'GET') {
     const category = url.searchParams.get('category') || null;
     const response = await listProducts(category);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/transactions' && req.method === 'POST') {
     const response = await createTransaction(req);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname.startsWith('/api/admin/')) {
     try {
       const response = await handleAdmin(req, url);
-      jsonResponse(res, response.data, response.status, response.headers || {});
+      jsonResponse(req, res, response.data, response.status, response.headers || {});
     } catch (err) {
       console.error('admin route:', err);
-      jsonResponse(res, { error: 'Request failed' }, 500);
+      jsonResponse(req, res, { error: 'Request failed' }, 500);
     }
     return;
   }
   if (url.pathname.startsWith('/api/vet/')) {
     try {
       const response = await handleVet(req, url);
-      jsonResponse(res, response.data, response.status, response.headers || {});
+      jsonResponse(req, res, response.data, response.status, response.headers || {});
     } catch (err) {
       console.error('vet route:', err);
-      jsonResponse(res, { error: 'Request failed' }, 500);
+      jsonResponse(req, res, { error: 'Request failed' }, 500);
     }
     return;
   }
-  jsonResponse(res, { error: 'Not found' }, 404);
+  jsonResponse(req, res, { error: 'Not found' }, 404);
 });
 
 server.listen(port, () => {
@@ -466,14 +494,7 @@ async function handleSignup(req) {
       username: username.trim(),
       role: 'customer',
     });
-    const cookieParts = [
-      `${SESSION_COOKIE_NAME}=${sid}`,
-      'Path=/',
-      'HttpOnly',
-      'SameSite=Lax',
-      isProduction ? 'Secure' : null,
-      `Max-Age=${SESSION_MAX_AGE_SEC}`,
-    ].filter(Boolean);
+    const cookieParts = sessionCookieParts(`${SESSION_COOKIE_NAME}=${sid}`, `Max-Age=${SESSION_MAX_AGE_SEC}`);
     return {
       data: { success: true, username: username.trim(), role: 'customer', customer_id: customerId },
       status: 201,
@@ -561,15 +582,9 @@ async function handleSignin(req) {
         username: username.trim(),
         role: String(user.role ?? '').trim().toLowerCase(),
       });
-      const cookieParts = [
-        `${SESSION_COOKIE_NAME}=${sid}`,
-        'Path=/',
-        'HttpOnly',
-        'SameSite=Lax',
-        isProduction ? 'Secure' : null,
-        `Max-Age=${SESSION_MAX_AGE_SEC}`,
-      ].filter(Boolean);
-      const cookie = cookieParts.join('; ');
+      const cookie = sessionCookieParts(`${SESSION_COOKIE_NAME}=${sid}`, `Max-Age=${SESSION_MAX_AGE_SEC}`).join(
+        '; ',
+      );
       const normRole = String(user.role ?? '').trim().toLowerCase();
       return {
         data: {
@@ -594,15 +609,9 @@ async function handleSignin(req) {
         username: username.trim(),
         role: String(user.role ?? '').trim().toLowerCase(),
       });
-      const cookieParts = [
-        `${SESSION_COOKIE_NAME}=${sid}`,
-        'Path=/',
-        'HttpOnly',
-        'SameSite=Lax',
-        isProduction ? 'Secure' : null,
-        `Max-Age=${SESSION_MAX_AGE_SEC}`,
-      ].filter(Boolean);
-      const cookie = cookieParts.join('; ');
+      const cookie = sessionCookieParts(`${SESSION_COOKIE_NAME}=${sid}`, `Max-Age=${SESSION_MAX_AGE_SEC}`).join(
+        '; ',
+      );
       const normRole = String(user.role ?? '').trim().toLowerCase();
       return {
         data: {
@@ -697,15 +706,7 @@ async function handleSignout(req) {
   if (sid) {
     sessions.delete(sid);
   }
-  const cookieParts = [
-    `${SESSION_COOKIE_NAME}=`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    isProduction ? 'Secure' : null,
-    'Max-Age=0',
-  ].filter(Boolean);
-  const clearCookie = cookieParts.join('; ');
+  const clearCookie = sessionCookieParts(`${SESSION_COOKIE_NAME}=`, 'Max-Age=0').join('; ');
   return {
     data: { success: true },
     status: 200,
@@ -787,19 +788,12 @@ async function handleDeleteMe(req) {
     const sid = cookies[SESSION_COOKIE_NAME];
     if (sid) sessions.delete(sid);
 
-    const cookieParts = [
-      `${SESSION_COOKIE_NAME}=`,
-      'Path=/',
-      'HttpOnly',
-      'SameSite=Lax',
-      isProduction ? 'Secure' : null,
-      'Max-Age=0',
-    ].filter(Boolean);
+    const clearCookie = sessionCookieParts(`${SESSION_COOKIE_NAME}=`, 'Max-Age=0').join('; ');
 
     return {
       data: { success: true },
       status: 200,
-      headers: { 'Set-Cookie': cookieParts.join('; ') },
+      headers: { 'Set-Cookie': clearCookie },
     };
   } catch (err) {
     console.error('Delete me error:', err);

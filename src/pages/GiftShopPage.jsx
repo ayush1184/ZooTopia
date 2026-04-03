@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { apiUrl } from '../apiBase'
 import { Gift, MapPin, Plus, Minus, ShoppingCart, X, CheckCircle } from 'lucide-react'
 
 const USER_STORAGE_KEY = 'zootopia_user'
@@ -130,8 +131,8 @@ export default function GiftShopPage() {
 
     async function fetchAll() {
       try {
-        const requests = [fetch('/api/gift-shops', { credentials: 'include' })]
-        if (isCustomer) requests.push(fetch('/api/products?category=Gift', { credentials: 'include' }))
+        const requests = [fetch(apiUrl('/api/gift-shops'), { credentials: 'include' })]
+        if (isCustomer) requests.push(fetch(apiUrl('/api/products?category=Gift'), { credentials: 'include' }))
         const responses = await Promise.all(requests)
         if (cancelled) return
 
@@ -175,7 +176,7 @@ export default function GiftShopPage() {
   async function handleCheckout(venueId, cartItems) {
     setCheckoutState({ loading: true, error: null, success: false })
     try {
-      const res = await fetch('/api/transactions', {
+      const res = await fetch(apiUrl('/api/transactions'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',

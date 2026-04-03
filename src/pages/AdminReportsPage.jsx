@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BarChart3, X } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 const api = (path, options = {}) =>
-  fetch(path, { ...options, credentials: 'include' })
+  fetch(apiUrl(path), { ...options, credentials: 'include' })
 
 function normalizeRole(role) {
   return String(role ?? '').trim().toLowerCase()

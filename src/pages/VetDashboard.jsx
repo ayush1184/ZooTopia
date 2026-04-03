@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { ChevronDown, ChevronUp, Plus, Trash2, Edit2, X, Check } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 const HEALTH_STATUS_COLORS = {
   healthy: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300',
@@ -37,7 +38,7 @@ function AddRecordForm({ animalId, onSaved }) {
     setSaving(true)
     setError(null)
     try {
-      const res = await fetch(`/api/vet/animals/${animalId}/records`, {
+      const res = await fetch(apiUrl(`/api/vet/animals/${animalId}/records`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -142,7 +143,7 @@ function UpdateHealthForm({ animalId, currentStatus, onUpdated }) {
     setError(null)
     setSuccess(false)
     try {
-      const res = await fetch(`/api/vet/animals/${animalId}/health`, {
+      const res = await fetch(apiUrl(`/api/vet/animals/${animalId}/health`), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -202,7 +203,7 @@ function AnimalRow({ animal, onHealthUpdated }) {
     setRecordsLoading(true)
     setRecordsError(null)
     try {
-      const res = await fetch(`/api/vet/animals/${animal.animal_id}/records`, { credentials: 'include' })
+      const res = await fetch(apiUrl(`/api/vet/animals/${animal.animal_id}/records`), { credentials: 'include' })
       const data = await res.json().catch(() => [])
       if (!res.ok) { setRecordsError(data.error || 'Failed to load'); return }
       setRecords(Array.isArray(data) ? data : [])
@@ -221,7 +222,7 @@ function AnimalRow({ animal, onHealthUpdated }) {
   async function deleteRecord(id) {
     setDeletingId(id)
     try {
-      await fetch(`/api/vet/records/${id}`, { method: 'DELETE', credentials: 'include' })
+      await fetch(apiUrl(`/api/vet/records/${id}`), { method: 'DELETE', credentials: 'include' })
       setRecords(r => r.filter(x => x.vet_record_id !== id))
     } catch {
       // ignore
@@ -334,7 +335,7 @@ function AnimalsTab() {
     let cancelled = false
     async function load() {
       try {
-        const res = await fetch('/api/vet/animals', { credentials: 'include' })
+        const res = await fetch(apiUrl('/api/vet/animals'), { credentials: 'include' })
         const data = await res.json().catch(() => [])
         if (cancelled) return
         if (!res.ok) { setError(data.error || 'Failed to load'); return }
@@ -432,7 +433,7 @@ function FeedingSchedulesTab() {
 
   const loadSchedules = useCallback(async () => {
     try {
-      const res = await fetch('/api/vet/feeding-schedules', { credentials: 'include' })
+      const res = await fetch(apiUrl('/api/vet/feeding-schedules'), { credentials: 'include' })
       const data = await res.json().catch(() => [])
       if (!res.ok) { setError(data.error || 'Failed to load'); return }
       setSchedules(Array.isArray(data) ? data : [])
@@ -446,8 +447,8 @@ function FeedingSchedulesTab() {
     async function load() {
       try {
         const [sRes, aRes] = await Promise.all([
-          fetch('/api/vet/feeding-schedules', { credentials: 'include' }),
-          fetch('/api/vet/animals', { credentials: 'include' }),
+          fetch(apiUrl('/api/vet/feeding-schedules'), { credentials: 'include' }),
+          fetch(apiUrl('/api/vet/animals'), { credentials: 'include' }),
         ])
         const [sData, aData] = await Promise.all([sRes.json().catch(() => []), aRes.json().catch(() => [])])
         if (cancelled) return
@@ -468,7 +469,7 @@ function FeedingSchedulesTab() {
     setSaving(true)
     setSaveError(null)
     try {
-      const res = await fetch('/api/vet/feeding-schedules', {
+      const res = await fetch(apiUrl('/api/vet/feeding-schedules'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -495,7 +496,7 @@ function FeedingSchedulesTab() {
   async function deleteSchedule(id) {
     setDeletingId(id)
     try {
-      await fetch(`/api/vet/feeding-schedules/${id}`, { method: 'DELETE', credentials: 'include' })
+      await fetch(apiUrl(`/api/vet/feeding-schedules/${id}`), { method: 'DELETE', credentials: 'include' })
       setSchedules(s => s.filter(x => x.feeding_schedule_id !== id))
     } catch {
       // ignore
@@ -674,7 +675,7 @@ export default function VetDashboard() {
   const [authError, setAuthError] = useState(false)
 
   useEffect(() => {
-    fetch('/api/me', { credentials: 'include' })
+    fetch(apiUrl('/api/me'), { credentials: 'include' })
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
       .then(d => {
         if (d.role !== 'vet' && d.role !== 'admin') setAuthError(true)

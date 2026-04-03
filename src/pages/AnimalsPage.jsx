@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { PawPrint, MapPin } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 export default function AnimalsPage() {
   const [animals, setAnimals] = useState([])
@@ -11,7 +12,7 @@ export default function AnimalsPage() {
     let cancelled = false
     async function fetchAnimals() {
       try {
-        const res = await fetch('/api/animals', { credentials: 'include' })
+        const res = await fetch(apiUrl('/api/animals'), { credentials: 'include' })
         if (cancelled) return
         if (!res.ok) {
           const data = await res.json().catch(() => ({}))

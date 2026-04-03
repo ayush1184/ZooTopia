@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
+import { apiUrl } from '../apiBase'
 import { Castle, MapPin, PawPrint, CalendarDays, ArrowLeft } from 'lucide-react'
 
 function formatDateTime(dateStr) {
@@ -35,7 +36,7 @@ export default function EnclosureDetailPage() {
 
     async function fetchEnclosure() {
       try {
-        const res = await fetch(`/api/enclosures/${id}`, { credentials: 'include' })
+        const res = await fetch(apiUrl(`/api/enclosures/${id}`), { credentials: 'include' })
         if (cancelled) return
 
         if (res.status === 404) {

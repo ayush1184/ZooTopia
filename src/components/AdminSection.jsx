@@ -1,9 +1,10 @@
 import { useState, useEffect, useRef, useCallback } from 'react'
 import { Link } from 'react-router-dom'
 import { X, Plus, Trash2, ChevronDown, BarChart3 } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 const api = (path, options = {}) =>
-  fetch(path, { ...options, credentials: 'include' })
+  fetch(apiUrl(path), { ...options, credentials: 'include' })
 
 function dateOnly(value) {
   if (!value) return ''
