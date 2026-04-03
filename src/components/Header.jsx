@@ -62,6 +62,10 @@ const navLinks = [
       { label: 'Private Events', href: '#private-events' },
     ],
   },
+  { 
+    label: 'Tickets', 
+    href: '/tickets',
+  },
   {
     label: 'Support',
     href: '#support',
