@@ -67,6 +67,10 @@ const navLinks = [
     href: '/tickets',
   },
   {
+    label: 'Membership',
+    href: '/membership',
+  },
+  {
     label: 'Support',
     href: '#support',
     children: [

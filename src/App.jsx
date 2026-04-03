@@ -18,6 +18,7 @@ import TransactionsPage from './pages/TransactionsPage'
 import WorkerTransactionsPage from './pages/WorkerTransactionsPage'
 import TicketsPage from './pages/TicketsPage'
 import TicketDetailPage from './pages/TicketDetailPage'
+import MembershipPage from './pages/MembershipPage'
 
 function App() {
   return (
@@ -54,6 +55,7 @@ function App() {
           <Route path="/worker-transaction" element={<WorkerTransactionsPage />} />
           <Route path="/tickets" element={<TicketsPage />} />
           <Route path="/tickets/:id" element={<TicketDetailPage />} />
+          <Route path="/membership" element={<MembershipPage />} />
         </Routes>
       </main>
       <Footer />
