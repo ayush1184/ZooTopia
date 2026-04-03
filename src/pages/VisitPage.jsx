@@ -32,13 +32,13 @@ const visitGuide = [
     icon: UtensilsCrossed,
     title: 'Food and snack stops',
     text: 'Plan for meal breaks, cold drinks, and snack stops throughout the day so your visit stays relaxed and fun.',
-    to: '/food-stands',
+    to: '/foodstands',
   },
   {
     icon: ShoppingBag,
     title: 'Gift shop finds',
     text: 'Stop by the gift shop for souvenirs, keepsakes, and fun items to remember your zoo day.',
-    to: '/gift-shop',
+    to: '/giftshops',
   },
 ]
 
@@ -63,6 +63,7 @@ const beforeYouArrive = [
 export default function VisitPage() {
   return (
     <main className="min-h-screen bg-stone-50 text-stone-900">
+      {/* HERO */}
       <section className="relative overflow-hidden border-b border-stone-200 bg-gradient-to-br from-stone-100 via-amber-50 to-lime-100">
         <div className="absolute inset-0 pointer-events-none">
           <div className="absolute left-[-80px] top-10 h-56 w-56 rounded-full bg-amber-200/25 blur-3xl" />
@@ -96,18 +97,6 @@ export default function VisitPage() {
                   <ArrowRight className="h-4 w-4" />
                 </Link>
               </div>
-
-              <div className="mt-8 flex flex-wrap gap-3">
-                <span className="rounded-full border border-stone-300 bg-white/90 px-4 py-2 text-sm font-medium text-stone-700">
-                  Family-friendly fun
-                </span>
-                <span className="rounded-full border border-stone-300 bg-white/90 px-4 py-2 text-sm font-medium text-stone-700">
-                  Animal encounters
-                </span>
-                <span className="rounded-full border border-stone-300 bg-white/90 px-4 py-2 text-sm font-medium text-stone-700">
-                  Easy day planning
-                </span>
-              </div>
             </div>
 
             <div className="relative">
@@ -130,6 +119,7 @@ export default function VisitPage() {
         </div>
       </section>
 
+      {/* STATS */}
       <section className="mx-auto max-w-7xl px-6 py-12 lg:px-10">
         <div className="grid gap-x-10 gap-y-8 md:grid-cols-2 xl:grid-cols-4">
           {visitStats.map((item) => {
@@ -151,34 +141,9 @@ export default function VisitPage() {
         </div>
       </section>
 
-      <section className="mx-auto max-w-7xl px-6 pb-14 lg:px-10">
-        <div className="rounded-3xl bg-gradient-to-r from-green-900 via-green-800 to-green-700 p-8 text-white shadow-lg">
-          <div className="grid gap-8 lg:grid-cols-[1fr_auto] lg:items-center">
-            <div>
-              <p className="text-sm font-semibold uppercase tracking-[0.18em] text-amber-100">
-                Visit tip
-              </p>
-              <h2 className="mt-3 text-3xl font-bold">
-                Make the most of your zoo day
-              </h2>
-              <p className="mt-3 max-w-3xl text-base leading-7 text-stone-100">
-                Arrive early, wear comfortable shoes, and leave room in your
-                schedule for surprise favorites, snack breaks, and gift shop finds.
-              </p>
-            </div>
-
-            <Link
-              to="/tickets"
-              className="inline-flex items-center justify-center rounded-xl bg-white px-5 py-3 text-sm font-semibold text-green-800 transition hover:bg-stone-100"
-            >
-              Get Tickets
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      <section className="mx-auto max-w-7xl px-6 pb-14 lg:px-10">
-        <div className="mb-10 max-w-3xl">
+      {/* WHAT TO EXPECT (CENTERED) */}
+      <section className="mx-auto max-w-7xl px-6 pb-16 lg:px-10">
+        <div className="mb-12 max-w-3xl mx-auto text-center">
           <p className="text-sm font-semibold uppercase tracking-[0.18em] text-amber-800">
             What to expect
           </p>
@@ -214,6 +179,7 @@ export default function VisitPage() {
         </div>
       </section>
 
+      {/* BEFORE YOU ARRIVE */}
       <section className="border-t border-stone-200 bg-white">
         <div className="mx-auto max-w-7xl px-6 py-16 lg:px-10">
           <div className="mb-10 max-w-3xl">
@@ -237,7 +203,9 @@ export default function VisitPage() {
                   <div className="mb-4 inline-flex rounded-2xl bg-green-100 p-3 text-green-800">
                     <Icon className="h-6 w-6" />
                   </div>
-                  <h3 className="text-2xl font-bold text-stone-900">{item.title}</h3>
+                  <h3 className="text-2xl font-bold text-stone-900">
+                    {item.title}
+                  </h3>
                   <p className="mt-3 leading-7 text-stone-700">{item.text}</p>
                 </div>
               )
