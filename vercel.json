@@ -16,6 +16,10 @@
   ],
   "rewrites": [
     {
+      "source": "/api/:path*",
+      "destination": "https://api.ayushkrsingh.work/api/:path*"
+    },
+    {
       "source": "/(.*)",
       "destination": "/index.html"
     }
