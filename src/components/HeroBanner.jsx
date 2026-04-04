@@ -9,7 +9,7 @@ const slides = [
     subtitle: 'Discover wildlife',
     title: 'Adventure Awaits',
     cta: 'Get Tickets',
-    ctaHref: '#tickets',
+    ctaHref: '/tickets',
   },
   {
     id: 2,
@@ -17,7 +17,7 @@ const slides = [
     subtitle: 'Up close & personal',
     title: 'Upcoming Events',
     cta: 'View Events',
-    ctaHref: '#events',
+    ctaHref: '/events',
   },
   {
     id: 3,
@@ -25,7 +25,7 @@ const slides = [
     subtitle: 'Family fun',
     title: 'Memories That Last',
     cta: 'Get Membership',
-    ctaHref: '/visit#membership',
+    ctaHref: '/membership',
   },
 ]
 

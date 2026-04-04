@@ -325,8 +325,35 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(req, res, response.data, response.status);
     return;
   }
+  if (url.pathname === '/api/events' && req.method === 'GET') {
+    const response = await listPublicEvents();
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  const publicEventIdMatch = url.pathname.match(/^\/api\/events\/(\d+)$/);
+  if (publicEventIdMatch && req.method === 'GET') {
+    const response = await getPublicEvent(Number(publicEventIdMatch[1]));
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/tickets' && req.method === 'GET') {
+    const response = await listPublicTickets();
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  const publicTicketIdMatch = url.pathname.match(/^\/api\/tickets\/(\d+)$/);
+  if (publicTicketIdMatch && req.method === 'GET') {
+    const response = await getPublicTicket(Number(publicTicketIdMatch[1]));
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
   if (url.pathname === '/api/gift-shops' && req.method === 'GET') {
     const response = await listGiftShops();
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/membership-types' && req.method === 'GET') {
+    const response = await listPublicMembershipTypes();
     jsonResponse(req, res, response.data, response.status);
     return;
   }
@@ -1333,6 +1360,127 @@ async function getEnclosure(enclosureId) {
   } catch (err) {
     console.error('getEnclosure:', err);
     return { data: { error: 'Failed to load enclosure' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function listPublicEvents() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ev.event_id, ev.name, ev.description, ev.event_datetime, ev.duration_minutes, ev.enclosure_id, e.name AS enclosure_name
+       FROM Event ev
+       JOIN Enclosure e ON e.enclosure_id = ev.enclosure_id
+       WHERE ev.is_active = 1 AND e.is_active = 1
+       ORDER BY ev.event_datetime ASC, ev.event_id ASC`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listPublicEvents:', err);
+    return { data: { error: 'Failed to list events' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function getPublicEvent(eventId) {
+  if (!Number.isFinite(eventId) || eventId <= 0) {
+    return { data: { error: 'Invalid event id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ev.event_id, ev.name, ev.description, ev.event_datetime, ev.duration_minutes, ev.enclosure_id, e.name AS enclosure_name
+       FROM Event ev
+       JOIN Enclosure e ON e.enclosure_id = ev.enclosure_id
+       WHERE ev.event_id = ? AND ev.is_active = 1 AND e.is_active = 1`,
+      [eventId],
+    );
+    if (rows.length === 0) {
+      return { data: { error: 'Event not found' }, status: 404 };
+    }
+    return { data: rows[0], status: 200 };
+  } catch (err) {
+    console.error('getPublicEvent:', err);
+    return { data: { error: 'Failed to load event' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+function mapTicketTypeRow(r) {
+  return {
+    ticket_id: r.ticket_type_id,
+    age_group: r.name,
+    price: r.price,
+    valid_days: r.valid_days,
+    description: r.description,
+  };
+}
+
+function mapPublicMembershipTypeRow(r) {
+  return {
+    membership_type_id: r.membership_type_id,
+    name: r.name,
+    price: r.price != null ? Number(r.price) : null,
+    duration_months: r.duration_months,
+    benefits: r.benefits,
+  };
+}
+
+async function listPublicMembershipTypes() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT membership_type_id, name, price, duration_months, benefits
+       FROM membership_type WHERE is_active = 1 ORDER BY price ASC, membership_type_id ASC`,
+    );
+    const data = (rows || []).map(mapPublicMembershipTypeRow);
+    return { data, status: 200 };
+  } catch (err) {
+    console.error('listPublicMembershipTypes:', err);
+    return { data: { error: 'Failed to load membership types' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function listPublicTickets() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ticket_type_id, name, price, valid_days, description
+       FROM ticket_type WHERE is_active = 1 ORDER BY name`,
+    );
+    const data = (rows || []).map(mapTicketTypeRow);
+    return { data, status: 200 };
+  } catch (err) {
+    console.error('listPublicTickets:', err);
+    return { data: { error: 'Failed to load tickets' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function getPublicTicket(ticketId) {
+  if (!Number.isFinite(ticketId) || ticketId <= 0) {
+    return { data: { error: 'Invalid ticket id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ticket_type_id, name, price, valid_days, description
+       FROM ticket_type WHERE ticket_type_id = ? AND is_active = 1`,
+      [ticketId],
+    );
+    if (rows.length === 0) {
+      return { data: { error: 'Ticket not found' }, status: 404 };
+    }
+    return { data: mapTicketTypeRow(rows[0]), status: 200 };
+  } catch (err) {
+    console.error('getPublicTicket:', err);
+    return { data: { error: 'Failed to load ticket' }, status: 500 };
   } finally {
     conn?.release();
   }

@@ -17,6 +17,11 @@ import TransactionsPage from './pages/TransactionsPage'
 import WorkerTransactionsPage from './pages/WorkerTransactionsPage'
 import VetDashboard from './pages/VetDashboard'
 import AdminReportsPage from './pages/AdminReportsPage'
+import EventsPage from './pages/EventsPage'
+import EventDetailPage from './pages/EventDetailPage'
+import TicketsPage from './pages/TicketsPage'
+import TicketDetailPage from './pages/TicketDetailPage'
+import MembershipPage from './pages/MembershipPage'
 
 function App() {
   const homeElement = (
@@ -37,11 +42,16 @@ function App() {
           <Route path="/signin" element={homeElement} />
           <Route path="/signup" element={homeElement} />
           <Route path="/visit" element={<VisitPage />} />
+          <Route path="/membership" element={<MembershipPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/animals" element={<AnimalsPage />} />
           <Route path="/animals/:id" element={<AnimalDetailPage />} />
           <Route path="/enclosures" element={<EnclosuresPage />} />
           <Route path="/enclosures/:id" element={<EnclosureDetailPage />} />
+          <Route path="/events" element={<EventsPage />} />
+          <Route path="/events/:id" element={<EventDetailPage />} />
+          <Route path="/tickets" element={<TicketsPage />} />
+          <Route path="/tickets/:id" element={<TicketDetailPage />} />
           <Route path="/enclosure" element={<EnclosuresPage />} />
           <Route path="/giftshops" element={<GiftShopPage />} />
           <Route path="/giftshop" element={<GiftShopPage />} />
