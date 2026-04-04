@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Check, Crown, Sparkles, Shield, Ticket } from 'lucide-react'
 
 const plans = [
@@ -98,6 +99,7 @@ function PawPrint({ className = '' }) {
 
 export default function MembershipPage() {
   const [selectedPlan, setSelectedPlan] = useState(plans[1].id)
+  const navigate = useNavigate()
 
   const activePlan = useMemo(
     () => plans.find((plan) => plan.id === selectedPlan) || plans[0],
@@ -283,7 +285,11 @@ export default function MembershipPage() {
 
                 <button
                   type="button"
-                  className="w-full font-heading text-sm font-semibold tracking-wider px-5 py-3 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
+                  onClick={() => {
+                    console.log('clicked fixed resident test')
+                    navigate('/membership/resident')
+                  }}
+                  className="relative z-50 w-full font-heading text-sm font-semibold tracking-wider px-5 py-3 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
                 >
                   Choose {activePlan.name}
                 </button>

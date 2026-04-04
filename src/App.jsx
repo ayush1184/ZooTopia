@@ -25,6 +25,7 @@ import VetDashboard from './pages/VetDashboard'
 import MembershipPage from './pages/MembershipPage'
 import DonatePage from './pages/DonatePage'
 import ContactPage from './pages/ContactPage'
+import Membershipdetailspage from './pages/Membershipdetailspage'
 
 function App() {
   return (
@@ -68,6 +69,7 @@ function App() {
           <Route path="/membership" element={<MembershipPage />} />
           <Route path="/donate" element={<DonatePage />} />
           <Route path="/contact" element={<ContactPage />} />
+          <Route path="/membership/:id" element={<Membershipdetailspage />} />
         </Routes>
       </main>
       <Footer />
