@@ -1,6 +1,15 @@
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Link, useParams } from 'react-router-dom'
-import { Ticket, ArrowLeft } from 'lucide-react'
+import { Ticket, ArrowLeft, Minus, Plus } from 'lucide-react'
+import { apiUrl } from '../apiBase'
+import {
+  AUTH_CHANGED_EVENT,
+  getStoredUser,
+  loadTicketCart,
+  saveTicketCart,
+} from '../ticketCart'
+
+const MAX_QTY = 99
 
 function Field({ label, value }) {
   return (
@@ -23,13 +32,36 @@ export default function TicketDetailPage() {
   const [ticket, setTicket] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [user, setUser] = useState(() => getStoredUser())
+  const [quantities, setQuantities] = useState({})
+  const [checkoutBusy, setCheckoutBusy] = useState(false)
+  const [checkoutError, setCheckoutError] = useState(null)
+  const [checkoutSuccess, setCheckoutSuccess] = useState(false)
+
+  const customerId = user?.customer_id != null ? user.customer_id : null
+
+  useEffect(() => {
+    function onAuth() {
+      setUser(getStoredUser())
+    }
+    window.addEventListener(AUTH_CHANGED_EVENT, onAuth)
+    return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuth)
+  }, [])
+
+  useEffect(() => {
+    if (customerId == null) {
+      setQuantities({})
+      return
+    }
+    setQuantities(loadTicketCart(customerId))
+  }, [customerId])
 
   useEffect(() => {
     if (!id) return
     let cancelled = false
     async function fetchTicket() {
       try {
-        const res = await fetch(`/api/tickets/${id}`, { credentials: 'include' })
+        const res = await fetch(apiUrl(`/api/tickets/${id}`), { credentials: 'include' })
         if (cancelled) return
         if (res.status === 404) {
           setError('Ticket not found')
@@ -57,6 +89,109 @@ export default function TicketDetailPage() {
     fetchTicket()
     return () => { cancelled = true }
   }, [id])
+
+  const lineQty = ticket ? (quantities[ticket.ticket_id] ?? 0) : 0
+  const canEdit = customerId != null
+
+  const cartLineCount = useMemo(() => {
+    let n = 0
+    for (const q of Object.values(quantities)) {
+      if (q > 0) n += q
+    }
+    return n
+  }, [quantities])
+
+  /** Need prices for all cart lines — fetch list for subtotal when cart has multiple types */
+  const [priceList, setPriceList] = useState([])
+
+  useEffect(() => {
+    if (!ticket || cartLineCount === 0) return
+    let cancelled = false
+    async function loadPrices() {
+      try {
+        const res = await fetch(apiUrl('/api/tickets'), { credentials: 'include' })
+        if (cancelled || !res.ok) return
+        const data = await res.json()
+        if (cancelled) return
+        setPriceList(Array.isArray(data) ? data : [])
+      } catch {
+        /* ignore */
+      }
+    }
+    loadPrices()
+    return () => { cancelled = true }
+  }, [ticket, cartLineCount])
+
+  const priceByTicketId = useMemo(() => {
+    const m = new Map()
+    for (const t of priceList) {
+      m.set(t.ticket_id, t.price != null ? Number(t.price) : 0)
+    }
+    if (ticket) {
+      m.set(ticket.ticket_id, ticket.price != null ? Number(ticket.price) : 0)
+    }
+    return m
+  }, [priceList, ticket])
+
+  const subtotal = useMemo(() => {
+    let s = 0
+    for (const [idStr, q] of Object.entries(quantities)) {
+      const id = Number(idStr)
+      const qty = Math.floor(Number(q))
+      if (qty <= 0) continue
+      const p = priceByTicketId.get(id) ?? 0
+      s += p * qty
+    }
+    return Math.round(s * 100) / 100
+  }, [quantities, priceByTicketId])
+
+  function setLineQty(ticketTypeId, next) {
+    if (customerId == null) return
+    const n = Math.max(0, Math.min(MAX_QTY, Math.floor(Number(next))))
+    setQuantities((prev) => {
+      const merged = { ...prev, [ticketTypeId]: n }
+      saveTicketCart(customerId, merged)
+      return merged
+    })
+  }
+
+  async function handleCheckout() {
+    if (customerId == null || cartLineCount === 0) return
+    setCheckoutError(null)
+    setCheckoutSuccess(false)
+    setCheckoutBusy(true)
+    try {
+      const items = Object.entries(quantities)
+        .map(([ticket_type_id, quantity]) => ({
+          ticket_type_id: Number(ticket_type_id),
+          quantity: Math.floor(Number(quantity)),
+        }))
+        .filter((x) => x.quantity > 0)
+      if (items.length === 0) {
+        setCheckoutBusy(false)
+        return
+      }
+      const res = await fetch(apiUrl('/api/purchase/tickets'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ items }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setCheckoutError(data.error || 'Checkout failed.')
+        setCheckoutBusy(false)
+        return
+      }
+      setQuantities({})
+      saveTicketCart(customerId, {})
+      setCheckoutSuccess(true)
+    } catch {
+      setCheckoutError('Unable to reach server.')
+    } finally {
+      setCheckoutBusy(false)
+    }
+  }
 
   if (loading) {
     return (
@@ -96,6 +231,36 @@ export default function TicketDetailPage() {
         Back to tickets
       </Link>
 
+      {customerId == null && (
+        <div className="mb-6 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-foreground">
+          <span className="text-muted-foreground">Sign in as a customer to </span>
+          <span className="font-medium">add tickets to your cart</span>
+          <span className="text-muted-foreground">. </span>
+          <Link to="/signin" className="font-semibold text-primary hover:underline">
+            Sign in
+          </Link>
+        </div>
+      )}
+
+      {checkoutSuccess && (
+        <div
+          className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+          role="status"
+        >
+          Purchase complete. View your tickets in{' '}
+          <Link to="/settings" className="font-semibold underline">
+            Account settings
+          </Link>
+          .
+        </div>
+      )}
+
+      {checkoutError && (
+        <p className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 text-sm" role="alert">
+          {checkoutError}
+        </p>
+      )}
+
       <div className="flex items-center gap-4 mb-6">
         <div
           className="w-16 h-16 rounded-full bg-primary/15 flex items-center justify-center shrink-0"
@@ -128,6 +293,79 @@ export default function TicketDetailPage() {
           />
         </dl>
       </section>
+
+      <section className="bg-card border border-border rounded-lg p-6 mb-6">
+        <h2 className="font-heading text-lg font-semibold text-foreground mb-4">Quantity</h2>
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-sm text-muted-foreground">Tickets in cart for this option</span>
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-border bg-background text-foreground hover:bg-muted disabled:opacity-40"
+              onClick={() => setLineQty(ticket.ticket_id, lineQty - 1)}
+              disabled={!canEdit || lineQty <= 0}
+              aria-label="Decrease quantity"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+            <input
+              type="text"
+              inputMode="numeric"
+              pattern="[0-9]*"
+              className="h-9 w-12 rounded-sm border border-border bg-background text-center text-sm tabular-nums text-foreground disabled:opacity-50"
+              value={lineQty}
+              readOnly={!canEdit}
+              onChange={(e) => {
+                if (!canEdit) return
+                const v = e.target.value.replace(/\D/g, '')
+                if (v === '') {
+                  setLineQty(ticket.ticket_id, 0)
+                  return
+                }
+                setLineQty(ticket.ticket_id, Number(v))
+              }}
+              aria-label={`Quantity for ${ticket.age_group}`}
+            />
+            <button
+              type="button"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-sm border border-border bg-background text-foreground hover:bg-muted disabled:opacity-40"
+              onClick={() => setLineQty(ticket.ticket_id, lineQty + 1)}
+              disabled={!canEdit || lineQty >= MAX_QTY}
+              aria-label="Increase quantity"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </section>
+
+      {canEdit && cartLineCount > 0 && (
+        <div className="flex flex-col gap-4 rounded-lg border border-border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm text-muted-foreground">Cart</p>
+            <p className="font-heading text-lg font-semibold text-foreground">
+              {cartLineCount} ticket{cartLineCount === 1 ? '' : 's'} · {formatPriceUsd(subtotal)}
+            </p>
+            {cartLineCount > lineQty && (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Includes other ticket types from{' '}
+                <Link to="/tickets" className="text-primary font-medium hover:underline">
+                  the tickets page
+                </Link>
+                .
+              </p>
+            )}
+          </div>
+          <button
+            type="button"
+            onClick={handleCheckout}
+            disabled={checkoutBusy}
+            className="font-heading text-sm font-semibold tracking-wider px-6 py-3 rounded-sm bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50"
+          >
+            {checkoutBusy ? 'Processing…' : 'Check out'}
+          </button>
+        </div>
+      )}
     </div>
   )
 }

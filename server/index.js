@@ -362,6 +362,21 @@ const server = http.createServer(async (req, res) => {
     jsonResponse(req, res, response.data, response.status);
     return;
   }
+  if (url.pathname === '/api/my-tickets' && req.method === 'GET') {
+    const response = await listCustomerTickets(req);
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/purchase/tickets' && req.method === 'POST') {
+    const response = await purchaseTickets(req);
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/purchase/membership' && req.method === 'POST') {
+    const response = await purchaseMembership(req);
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
   if (url.pathname === '/api/transactions' && req.method === 'GET') {
     const response = await listCustomerTransactions(req);
     jsonResponse(req, res, response.data, response.status);
@@ -1162,6 +1177,167 @@ async function listCustomerMembership(req) {
   } catch (err) {
     console.error('listCustomerMembership:', err);
     return { data: { error: 'Failed to load membership' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function listCustomerTickets(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ticket_id, age, price, valid_days, description
+       FROM Ticket
+       WHERE customer_id = ?
+       ORDER BY ticket_id DESC`,
+      [session.customer_id],
+    );
+    const formatted = (rows || []).map((r) => ({
+      ...r,
+      price: r.price != null ? Number(r.price) : null,
+    }));
+    return { data: formatted, status: 200 };
+  } catch (err) {
+    console.error('listCustomerTickets:', err);
+    return { data: { error: 'Failed to load tickets' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function purchaseTickets(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+
+  const { items } = body || {};
+  if (!Array.isArray(items) || items.length === 0) {
+    return { data: { error: 'items must be a non-empty array' }, status: 400 };
+  }
+
+  const normalized = [];
+  for (const it of items) {
+    const tid = it?.ticket_type_id;
+    const qty = it?.quantity;
+    if (!tid || !Number.isFinite(Number(tid)) || Number(tid) <= 0) {
+      return { data: { error: 'Each item needs a valid ticket_type_id' }, status: 400 };
+    }
+    if (!Number.isFinite(Number(qty)) || qty < 1 || qty > 99) {
+      return { data: { error: 'Each item needs quantity between 1 and 99' }, status: 400 };
+    }
+    normalized.push({ ticket_type_id: Number(tid), quantity: Math.floor(Number(qty)) });
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const typeIds = [...new Set(normalized.map((x) => x.ticket_type_id))];
+    const ph = typeIds.map(() => '?').join(',');
+    const [typeRows] = await conn.execute(
+      `SELECT ticket_type_id, name, price, valid_days, description
+       FROM ticket_type WHERE ticket_type_id IN (${ph}) AND is_active = 1`,
+      typeIds,
+    );
+    const byId = new Map((typeRows || []).map((r) => [r.ticket_type_id, r]));
+    if (byId.size !== typeIds.length) {
+      await conn.rollback();
+      return { data: { error: 'One or more ticket types not found' }, status: 404 };
+    }
+
+    let inserted = 0;
+    for (const { ticket_type_id, quantity } of normalized) {
+      const t = byId.get(ticket_type_id);
+      for (let i = 0; i < quantity; i++) {
+        await conn.execute(
+          `INSERT INTO Ticket (customer_id, age, price, valid_days, description)
+           VALUES (?, ?, ?, ?, ?)`,
+          [
+            session.customer_id,
+            t.name,
+            t.price != null ? Number(t.price) : 0,
+            t.valid_days != null ? Number(t.valid_days) : 0,
+            t.description ?? null,
+          ],
+        );
+        inserted += 1;
+      }
+    }
+
+    await conn.commit();
+    return { data: { success: true, tickets_created: inserted }, status: 201 };
+  } catch (err) {
+    await conn.rollback();
+    console.error('purchaseTickets:', err);
+    return { data: { error: 'Failed to purchase tickets' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function purchaseMembership(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+
+  const mid = body?.membership_type_id;
+  if (!mid || !Number.isFinite(Number(mid)) || Number(mid) <= 0) {
+    return { data: { error: 'membership_type_id is required' }, status: 400 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT membership_type_id, name, price, duration_months, benefits
+       FROM membership_type WHERE membership_type_id = ? AND is_active = 1`,
+      [Number(mid)],
+    );
+    if (!rows.length) {
+      return { data: { error: 'Membership type not found' }, status: 404 };
+    }
+
+    const m = rows[0];
+    const priceInt = m.price != null ? Math.round(Number(m.price)) : 0;
+    const startStr = fmtDate(new Date());
+
+    await conn.execute(
+      `INSERT INTO CustomerMembership (customer_id, age, price, membership_tier, start_date, benefits)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        session.customer_id,
+        'Member',
+        priceInt,
+        m.name,
+        startStr,
+        m.benefits ?? null,
+      ],
+    );
+
+    return { data: { success: true }, status: 201 };
+  } catch (err) {
+    console.error('purchaseMembership:', err);
+    return { data: { error: 'Failed to purchase membership' }, status: 500 };
   } finally {
     conn?.release();
   }

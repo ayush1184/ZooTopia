@@ -1,0 +1,63 @@
+/** @typedef {Record<number, number>} TicketCartMap ticket_type_id -> quantity */
+
+export const USER_STORAGE_KEY = 'zootopia_user'
+export const AUTH_CHANGED_EVENT = 'zootopia-auth-changed'
+
+const CART_PREFIX = 'zootopia_ticket_cart_'
+
+export function getStoredUser() {
+  try {
+    const raw = localStorage.getItem(USER_STORAGE_KEY)
+    return raw ? JSON.parse(raw) : null
+  } catch {
+    return null
+  }
+}
+
+export function ticketCartStorageKey(customerId) {
+  return `${CART_PREFIX}${customerId}`
+}
+
+/**
+ * @param {number | null | undefined} customerId
+ * @returns {TicketCartMap}
+ */
+export function loadTicketCart(customerId) {
+  if (customerId == null) return {}
+  try {
+    const raw = localStorage.getItem(ticketCartStorageKey(customerId))
+    if (!raw) return {}
+    const o = JSON.parse(raw)
+    if (!o || typeof o !== 'object') return {}
+    /** @type {TicketCartMap} */
+    const out = {}
+    for (const [k, v] of Object.entries(o)) {
+      const id = Number(k)
+      const q = Math.floor(Number(v))
+      if (Number.isFinite(id) && id > 0 && q >= 1 && q <= 99) out[id] = q
+    }
+    return out
+  } catch {
+    return {}
+  }
+}
+
+/**
+ * @param {number | null | undefined} customerId
+ * @param {TicketCartMap} quantities
+ */
+export function saveTicketCart(customerId, quantities) {
+  if (customerId == null) return
+  try {
+    const trimmed = {}
+    for (const [k, v] of Object.entries(quantities)) {
+      const q = Math.floor(Number(v))
+      if (q > 0) trimmed[k] = q
+    }
+    const key = ticketCartStorageKey(customerId)
+    if (Object.keys(trimmed).length === 0) localStorage.removeItem(key)
+    else localStorage.setItem(key, JSON.stringify(trimmed))
+  } catch {
+    // ignore quota / private mode
+  }
+}

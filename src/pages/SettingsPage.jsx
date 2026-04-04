@@ -54,6 +54,9 @@ export default function SettingsPage() {
   const [membership, setMembership] = useState([])
   const [membershipLoading, setMembershipLoading] = useState(false)
   const [membershipError, setMembershipError] = useState(null)
+  const [myTickets, setMyTickets] = useState([])
+  const [myTicketsLoading, setMyTicketsLoading] = useState(false)
+  const [myTicketsError, setMyTicketsError] = useState(null)
   const [workerTransactions, setWorkerTransactions] = useState([])
   const [workerTransactionsLoading, setWorkerTransactionsLoading] = useState(false)
   const [workerTransactionsError, setWorkerTransactionsError] = useState(null)
@@ -128,6 +131,42 @@ export default function SettingsPage() {
     }
 
     fetchMembership()
+    return () => {
+      cancelled = true
+    }
+  }, [profile])
+
+  useEffect(() => {
+    if (!profile || profile.type !== 'customer') return
+
+    let cancelled = false
+    async function fetchMyTickets() {
+      setMyTicketsLoading(true)
+      setMyTicketsError(null)
+      try {
+        const res = await fetch(apiUrl('/api/my-tickets'), { credentials: 'include' })
+        if (cancelled) return
+
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}))
+          setMyTicketsError(data.error || 'Failed to load tickets')
+          setMyTickets([])
+          return
+        }
+
+        const data = await res.json()
+        setMyTickets(Array.isArray(data) ? data : [])
+      } catch {
+        if (!cancelled) {
+          setMyTicketsError('Unable to reach server.')
+          setMyTickets([])
+        }
+      } finally {
+        if (!cancelled) setMyTicketsLoading(false)
+      }
+    }
+
+    fetchMyTickets()
     return () => {
       cancelled = true
     }
@@ -412,6 +451,51 @@ export default function SettingsPage() {
             </dl>
           )}
         </section>
+
+        {isCustomer && (
+          <section className="bg-card border border-border rounded-lg p-6 mt-6">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <h2 className="font-heading text-lg font-semibold text-foreground mb-2">Your tickets</h2>
+                <p className="text-muted-foreground">Admission tickets linked to your account.</p>
+              </div>
+            </div>
+
+            <div className="mt-4">
+              {myTicketsLoading ? (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
+                  Loading tickets…
+                </div>
+              ) : myTicketsError ? (
+                <p className="text-sm text-muted-foreground">{myTicketsError}</p>
+              ) : myTickets.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No tickets yet. Purchase on the tickets page.</p>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  {myTickets.map((t) => (
+                    <div key={t.ticket_id} className="p-4 rounded-sm border border-border bg-background">
+                      <p className="font-heading font-semibold text-foreground">{t.age}</p>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        Price:{' '}
+                        {t.price != null ? `$${Number(t.price).toFixed(2)}` : '—'}
+                      </p>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        Valid:{' '}
+                        {t.valid_days != null
+                          ? `${t.valid_days} day${Number(t.valid_days) === 1 ? '' : 's'}`
+                          : '—'}
+                      </p>
+                      {t.description?.trim() ? (
+                        <p className="text-sm text-foreground/90 mt-2 whitespace-pre-wrap">{t.description}</p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        )}
 
         {isCustomer && (
           <section className="bg-card border border-border rounded-lg p-6 mt-6">

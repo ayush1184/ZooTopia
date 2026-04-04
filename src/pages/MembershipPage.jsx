@@ -1,6 +1,7 @@
 import { useMemo, useState, useEffect } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { Check, Crown, Sparkles, Shield, Ticket } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 const USER_STORAGE_KEY = 'zootopia_user'
 
@@ -99,11 +100,14 @@ function PawPrint({ className = '' }) {
 }
 
 export default function MembershipPage() {
+  const navigate = useNavigate()
   const [plans, setPlans] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [selectedPlan, setSelectedPlan] = useState(null)
   const [user, setUser] = useState(() => getStoredUser())
+  const [purchaseBusy, setPurchaseBusy] = useState(false)
+  const [purchaseError, setPurchaseError] = useState(null)
 
   useEffect(() => {
     let cancelled = false
@@ -156,7 +160,29 @@ export default function MembershipPage() {
     return plans.find((plan) => plan.id === selectedPlan) || plans[0]
   }, [plans, selectedPlan])
 
-  const chooseHref = user?.customer_id != null ? '/settings' : '/signin'
+  async function handlePurchaseMembership() {
+    if (!activePlan?.membership_type_id) return
+    setPurchaseError(null)
+    setPurchaseBusy(true)
+    try {
+      const res = await fetch(apiUrl('/api/purchase/membership'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ membership_type_id: activePlan.membership_type_id }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) {
+        setPurchaseError(data.error || 'Purchase failed.')
+        return
+      }
+      navigate('/settings')
+    } catch {
+      setPurchaseError('Unable to reach server.')
+    } finally {
+      setPurchaseBusy(false)
+    }
+  }
 
   if (loading) {
     return (
@@ -364,12 +390,28 @@ export default function MembershipPage() {
                   <p className="font-medium">{activePlan.notes}</p>
                 </div>
 
-                <Link
-                  to={chooseHref}
-                  className="block w-full text-center font-heading text-sm font-semibold tracking-wider px-5 py-3 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
-                >
-                  {user?.customer_id != null ? `Choose ${activePlan.name}` : `Sign in to choose ${activePlan.name}`}
-                </Link>
+                {purchaseError && (
+                  <p className="mb-3 text-sm text-red-600" role="alert">
+                    {purchaseError}
+                  </p>
+                )}
+                {user?.customer_id != null ? (
+                  <button
+                    type="button"
+                    onClick={handlePurchaseMembership}
+                    disabled={purchaseBusy}
+                    className="block w-full text-center font-heading text-sm font-semibold tracking-wider px-5 py-3 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:opacity-50"
+                  >
+                    {purchaseBusy ? 'Processing…' : `Purchase ${activePlan.name}`}
+                  </button>
+                ) : (
+                  <Link
+                    to="/signin"
+                    className="block w-full text-center font-heading text-sm font-semibold tracking-wider px-5 py-3 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
+                  >
+                    {`Sign in to purchase ${activePlan.name}`}
+                  </Link>
+                )}
               </div>
             </div>
           </aside>
