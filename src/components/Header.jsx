@@ -47,11 +47,10 @@ const navLinks = [
   },
   {
     label: 'Support',
-    href: '#support',
+    href: '/support',
     children: [
-      { label: 'Donate', href: '#donate' },
-      { label: 'Hours & Information', href: '/visit#hours' },
-      { label: 'Contact Us', href: '/visit#contact' },
+      { label: 'Hours & Information', href: '/visit' },
+      { label: 'Contact Us', href: '/contact' },
     ],
   },
 ]

@@ -1,4 +1,4 @@
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import Header from './components/Header'
 import HeroBanner from './components/HeroBanner'
 import ZooHoursBar from './components/ZooHoursBar'
@@ -22,6 +22,7 @@ import EventDetailPage from './pages/EventDetailPage'
 import TicketsPage from './pages/TicketsPage'
 import TicketDetailPage from './pages/TicketDetailPage'
 import MembershipPage from './pages/MembershipPage'
+import SupportPage from './pages/SupportPage'
 
 function App() {
   const homeElement = (
@@ -42,6 +43,9 @@ function App() {
           <Route path="/signin" element={homeElement} />
           <Route path="/signup" element={homeElement} />
           <Route path="/visit" element={<VisitPage />} />
+          <Route path="/support" element={<SupportPage />} />
+          <Route path="/donate" element={<Navigate to="/support" replace />} />
+          <Route path="/contact" element={<Navigate to="/visit#contact" replace />} />
           <Route path="/membership" element={<MembershipPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/animals" element={<AnimalsPage />} />
