@@ -4,7 +4,6 @@ import { PawPrint, MapPin } from 'lucide-react'
 
 function getAnimalImage(speciesName = '') {
   const normalized = speciesName.toLowerCase().replace(/\s+/g, '')
-  // Map species names to their image filenames
   const imageMap = {
     elephant:  '/zoo-animal-pics/elephant1.jpg',
     giraffe:   '/zoo-animal-pics/giraffe1.webp',
@@ -14,9 +13,17 @@ function getAnimalImage(speciesName = '') {
     redpanda:  '/zoo-animal-pics/redpanda1.jpg',
     tiger:     '/zoo-animal-pics/tiger1.avif',
   }
-  // Try to find a match by checking if any key is contained in the normalized species name
   const match = Object.keys(imageMap).find(key => normalized.includes(key))
   return match ? imageMap[match] : null
+}
+
+function groupByEnclosure(animals) {
+  return animals.reduce((groups, animal) => {
+    const key = animal.enclosure_name ?? 'Unknown Enclosure'
+    if (!groups[key]) groups[key] = []
+    groups[key].push(animal)
+    return groups
+  }, {})
 }
 
 export default function AnimalsPage() {
@@ -72,6 +79,9 @@ export default function AnimalsPage() {
     )
   }
 
+  const grouped = groupByEnclosure(animals)
+  const enclosureNames = Object.keys(grouped).sort()
+
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
       <h1 className="font-heading text-3xl font-bold text-foreground mb-2">Meet the Animals</h1>
@@ -84,43 +94,52 @@ export default function AnimalsPage() {
           No animals are listed yet. Check back soon.
         </div>
       ) : (
-        <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {animals.map((a) => (
-            <li key={a.animal_id}>
-              <Link
-                to={`/animals/${a.animal_id}`}
-                className="block h-full bg-card border border-border rounded-lg p-5 hover:border-primary/50 hover:shadow-md transition-all group"
-              >
-                <div className="flex items-start gap-3">
-                  <div
-                    className="w-12 h-12 rounded-full bg-primary/15 flex items-center justify-center shrink-0 group-hover:bg-primary/25 transition-colors overflow-hidden"
-                    aria-hidden
-                  >
-                    {getAnimalImage(a.species_name) ? (
-                      <img
-                        src={getAnimalImage(a.species_name)}
-                        alt={a.species_name}
-                        className="w-full h-full object-cover"
-                      />
-                    ) : (
-                      <PawPrint className="w-6 h-6 text-primary" />
-                    )}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <h2 className="font-heading text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
-                      {a.name}
-                    </h2>
-                    <p className="text-sm text-muted-foreground">{a.species_name}</p>
-                    <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <MapPin className="w-3.5 h-3.5 shrink-0" />
-                      <span>{a.enclosure_name}</span>
-                    </div>
-                  </div>
-                </div>
-              </Link>
-            </li>
+        <div className="space-y-10">
+          {enclosureNames.map((enclosure) => (
+            <section key={enclosure}>
+              <div className="flex items-center gap-2 mb-4">
+                <MapPin className="w-4 h-4 text-primary shrink-0" />
+                <h2 className="font-heading text-xl font-semibold text-foreground">{enclosure}</h2>
+                <span className="text-sm text-muted-foreground">
+                  ({grouped[enclosure].length} {grouped[enclosure].length === 1 ? 'animal' : 'animals'})
+                </span>
+              </div>
+              <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {grouped[enclosure].map((a) => (
+                  <li key={a.animal_id}>
+                    <Link
+                      to={`/animals/${a.animal_id}`}
+                      className="block h-full bg-card border border-border rounded-lg p-5 hover:border-primary/50 hover:shadow-md transition-all group"
+                    >
+                      <div className="flex items-start gap-3">
+                        <div
+                          className="w-18 h-18 rounded-full bg-primary/15 flex items-center justify-center shrink-0 group-hover:bg-primary/25 transition-colors overflow-hidden"
+                          aria-hidden
+                        >
+                          {getAnimalImage(a.species_name) ? (
+                            <img
+                              src={getAnimalImage(a.species_name)}
+                              alt={a.species_name}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <PawPrint className="w-6 h-6 text-primary" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <h3 className="font-heading text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
+                            {a.name}
+                          </h3>
+                          <p className="text-sm text-muted-foreground">{a.species_name}</p>
+                        </div>
+                      </div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
           ))}
-        </ul>
+        </div>
       )}
 
       <div className="mt-8">

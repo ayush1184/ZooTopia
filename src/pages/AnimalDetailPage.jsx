@@ -21,6 +21,21 @@ function formatDate(dateStr) {
   }
 }
 
+function getAnimalImage(speciesName = '') {
+  const normalized = speciesName.toLowerCase().replace(/\s+/g, '')
+  const imageMap = {
+    elephant:  '/zoo-animal-pics/elephant1.jpg',
+    giraffe:   '/zoo-animal-pics/giraffe1.webp',
+    leopard:   '/zoo-animal-pics/leopard1.jpg',
+    polarbear: '/zoo-animal-pics/polarbear1.jpg',
+    redfox:    '/zoo-animal-pics/redfox1.jpg',
+    redpanda:  '/zoo-animal-pics/redpanda1.jpg',
+    tiger:     '/zoo-animal-pics/tiger1.avif',
+  }
+  const match = Object.keys(imageMap).find(key => normalized.includes(key))
+  return match ? imageMap[match] : null
+}
+
 export default function AnimalDetailPage() {
   const { id } = useParams()
   const [animal, setAnimal] = useState(null)
@@ -101,10 +116,18 @@ export default function AnimalDetailPage() {
 
       <div className="flex items-center gap-4 mb-6">
         <div
-          className="w-16 h-16 rounded-full bg-primary/15 flex items-center justify-center shrink-0"
+          className="w-16 h-16 rounded-full bg-primary/15 flex items-center justify-center shrink-0 overflow-hidden"
           aria-hidden
         >
-          <PawPrint className="w-8 h-8 text-primary" />
+          {getAnimalImage(animal.species_name) ? (
+            <img
+              src={getAnimalImage(animal.species_name)}
+              alt={animal.species_name}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <PawPrint className="w-8 h-8 text-primary" />
+          )}
         </div>
         <div>
           <h1 className="font-heading text-2xl font-bold text-foreground">{animal.name}</h1>
