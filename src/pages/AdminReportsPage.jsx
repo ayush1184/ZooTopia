@@ -1,13 +1,64 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { BarChart3, X } from 'lucide-react'
+import { BarChart3, Download, X } from 'lucide-react'
 import { apiUrl } from '../apiBase'
 
 const api = (path, options = {}) =>
   fetch(apiUrl(path), { ...options, credentials: 'include' })
 
+// Known health statuses — must match what VetDashboard allows vets to set
+const KNOWN_HEALTH_STATUSES = ['Healthy', 'Sick', 'Injured', 'Under observation', 'Recovering']
+
+// ─── Column label maps ────────────────────────────────────────────────────────
+
+const COLUMN_LABELS = {
+  animal_health_summary: {
+    animal_id: 'Animal ID',
+    animal_name: 'Name',
+    species: 'Species',
+    enclosure_name: 'Enclosure',
+    health_status: 'Health Status',
+    latest_visit_date: 'Last Vet Visit',
+    latest_diagnosis: 'Last Diagnosis',
+    latest_treatment: 'Last Treatment',
+    total_vet_spend: 'Total Vet Spend',
+  },
+  revenue_breakdown_by_venue: {
+    venue_type: 'Venue Type',
+    venue_id: 'Venue ID',
+    venue_name: 'Venue',
+    total_revenue: 'Total Revenue',
+    top_product_id: 'Top Product ID',
+    top_product_name: 'Top Product',
+    top_product_qty: 'Units Sold',
+    top_product_revenue: 'Top Product Revenue',
+  },
+  worker_workload: {
+    worker_id: 'Worker ID',
+    worker_name: 'Name',
+    role: 'Role',
+    enclosure_name: 'Assigned Enclosure',
+    feeding_schedule_count: 'Feeding Schedules',
+    vet_record_count: 'Vet Records',
+    events_count: 'Events',
+    total_responsibilities: 'Total Workload',
+  },
+}
+
+const CURRENCY_COLS = new Set(['total_vet_spend', 'total_revenue', 'top_product_revenue'])
+
+// ─── Helpers ──────────────────────────────────────────────────────────────────
+
 function normalizeRole(role) {
   return String(role ?? '').trim().toLowerCase()
+}
+
+function toTitleCase(col) {
+  return col.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
+}
+
+function colLabel(reportId, col) {
+  return COLUMN_LABELS[reportId]?.[col] ?? toTitleCase(col)
 }
 
 function isProbablyNumber(value) {
@@ -36,7 +87,7 @@ function inferColumnType(rows, col) {
   return 'text'
 }
 
-function rowMatchesGlobal(row, columns, q) {
+function rowMatchesSearch(row, columns, q) {
   if (!q) return true
   const needle = q.toLowerCase()
   for (const c of columns) {
@@ -68,39 +119,474 @@ function formatHumanDate(value) {
   return d.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })
 }
 
-function formatCellValue(value, type) {
-  if (value == null) return '—'
-  if (type === 'date') {
-    const pretty = formatHumanDate(value)
-    return pretty || String(value)
-  }
+function formatCurrency(value) {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return '—'
+  return new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(n)
+}
+
+function formatCellString(col, value, type) {
+  if (value == null) return ''
+  if (CURRENCY_COLS.has(col)) return formatCurrency(value)
+  if (type === 'date') return formatHumanDate(value) || String(value)
   return String(value)
 }
 
-function RowDetailsModal({ open, onClose, title, row }) {
+function exportCsv(reportId, columns, rows, columnTypes) {
+  const headers = columns.map((c) => colLabel(reportId, c))
+  const escape = (s) => {
+    const str = s == null ? '' : String(s)
+    return str.includes(',') || str.includes('"') || str.includes('\n')
+      ? `"${str.replace(/"/g, '""')}"`
+      : str
+  }
+  const lines = [headers.map(escape).join(',')]
+  for (const row of rows) {
+    const cells = columns.map((c) => escape(formatCellString(c, row[c], columnTypes[c] || 'text')))
+    lines.push(cells.join(','))
+  }
+  const blob = new Blob([lines.join('\n')], { type: 'text/csv' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `${reportId}_${new Date().toISOString().slice(0, 10)}.csv`
+  document.body.appendChild(a)
+  a.click()
+  document.body.removeChild(a)
+  URL.revokeObjectURL(url)
+}
+
+// ─── Dynamic context line ─────────────────────────────────────────────────────
+
+function buildContextLine(reportId, rows, visibleRows, quickFilters, search, sort, revenueDateFrom, revenueDateTo) {
+  const total = rows.length
+  const shown = visibleRows.length
+  const subjectSingular = {
+    animal_health_summary: 'animal',
+    revenue_breakdown_by_venue: 'venue',
+    worker_workload: 'worker',
+  }[reportId] ?? 'record'
+  const subject = shown === 1 ? subjectSingular : `${subjectSingular}s`
+  const parts = []
+
+  if (reportId === 'animal_health_summary') {
+    const { healthStatus, enclosure, visitDateFrom, visitDateTo, minCost, maxCost } = quickFilters
+    if (healthStatus === 'never_visited') parts.push('never seen by a vet')
+    else if (healthStatus && healthStatus !== 'all') parts.push(`with ${healthStatus} health status`)
+    if (enclosure && enclosure !== 'all') parts.push(`in ${enclosure}`)
+    if (visitDateFrom && visitDateTo) parts.push(`visited ${formatHumanDate(visitDateFrom)} – ${formatHumanDate(visitDateTo)}`)
+    else if (visitDateFrom) parts.push(`visited from ${formatHumanDate(visitDateFrom)}`)
+    else if (visitDateTo) parts.push(`visited up to ${formatHumanDate(visitDateTo)}`)
+    if (minCost && Number(minCost) > 0) parts.push(`spend ≥ ${formatCurrency(Number(minCost))}`)
+    if (maxCost && Number(maxCost) > 0) parts.push(`spend ≤ ${formatCurrency(Number(maxCost))}`)
+  }
+
+  if (reportId === 'revenue_breakdown_by_venue') {
+    const { venueType, minRevenue } = quickFilters
+    if (venueType === 'GiftShop') parts.push('Gift Shops only')
+    else if (venueType === 'FoodStand') parts.push('Food Stands only')
+    if (minRevenue && Number(minRevenue) > 0) parts.push(`revenue over ${formatCurrency(Number(minRevenue))}`)
+    if (revenueDateFrom && revenueDateTo)
+      parts.push(`${formatHumanDate(revenueDateFrom)} – ${formatHumanDate(revenueDateTo)}`)
+    else if (revenueDateFrom) parts.push(`from ${formatHumanDate(revenueDateFrom)}`)
+    else if (revenueDateTo) parts.push(`up to ${formatHumanDate(revenueDateTo)}`)
+  }
+
+  if (reportId === 'worker_workload') {
+    const { role, minWorkload } = quickFilters
+    if (role && role !== 'all') parts.push(`${role} role only`)
+    if (minWorkload && Number(minWorkload) > 0) parts.push(`workload over ${minWorkload}`)
+  }
+
+  if (search.trim()) parts.push(`matching "${search.trim()}"`)
+
+  if (sort?.col) {
+    const dir = sort.dir === 'asc' ? 'ascending' : 'descending'
+    parts.push(`sorted by ${colLabel(reportId, sort.col)} (${dir})`)
+  }
+
+  if (parts.length === 0) return `Showing all ${total} ${subject}.`
+  return `Showing ${shown} of ${total} ${subject} — ${parts.join(', ')}.`
+}
+
+// ─── KPI computation ──────────────────────────────────────────────────────────
+// Receives visibleRows so cards always reflect the current filter state
+
+function computeKpis(reportId, visibleRows) {
+  if (!visibleRows.length) return []
+
+  if (reportId === 'animal_health_summary') {
+    const total = visibleRows.length
+    const withVisit = visibleRows.filter((r) => r.latest_visit_date != null).length
+    const neverSeen = total - withVisit
+    const totalSpend = visibleRows.reduce((s, r) => s + (Number(r.total_vet_spend) || 0), 0)
+    return [
+      { label: 'Animals', value: String(total) },
+      { label: 'With Vet Records', value: String(withVisit) },
+      { label: 'Never Seen by Vet', value: String(neverSeen), warn: neverSeen > 0 },
+      { label: 'Total Vet Spend', value: formatCurrency(totalSpend) },
+    ]
+  }
+
+  if (reportId === 'revenue_breakdown_by_venue') {
+    const totalRev = visibleRows.reduce((s, r) => s + (Number(r.total_revenue) || 0), 0)
+    const top = visibleRows.reduce(
+      (a, b) => Number(a.total_revenue) >= Number(b.total_revenue) ? a : b,
+      visibleRows[0]
+    )
+    return [
+      { label: 'Total Revenue', value: formatCurrency(totalRev) },
+      { label: 'Venues', value: String(visibleRows.length) },
+      { label: 'Top Venue', value: top?.venue_name ?? '—' },
+      { label: 'Top Venue Revenue', value: formatCurrency(Number(top?.total_revenue) || 0) },
+    ]
+  }
+
+  if (reportId === 'worker_workload') {
+    const total = visibleRows.length
+    const avg = total > 0
+      ? visibleRows.reduce((s, r) => s + (Number(r.total_responsibilities) || 0), 0) / total
+      : 0
+    const busiest = visibleRows.reduce(
+      (a, b) => Number(a.total_responsibilities) >= Number(b.total_responsibilities) ? a : b,
+      visibleRows[0]
+    )
+    return [
+      { label: 'Workers', value: String(total) },
+      { label: 'Avg Workload', value: avg.toFixed(1) },
+      { label: 'Busiest Worker', value: busiest?.worker_name ?? '—' },
+      { label: 'Peak Workload', value: String(busiest?.total_responsibilities ?? '—') },
+    ]
+  }
+
+  return []
+}
+
+// ─── Sub-components ───────────────────────────────────────────────────────────
+
+function HealthStatusBadge({ value }) {
+  const v = String(value ?? '').toLowerCase()
+  let cls = 'bg-gray-100 text-gray-600 dark:bg-gray-800 dark:text-gray-300'
+  if (v.includes('healthy')) cls = 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300'
+  else if (v.includes('observation') || v.includes('monitoring'))
+    cls = 'bg-yellow-100 text-yellow-800 dark:bg-yellow-900/40 dark:text-yellow-300'
+  else if (v.includes('critical') || v.includes('sick') || v.includes('ill') || v.includes('injured'))
+    cls = 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300'
+  return (
+    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold ${cls}`}>
+      {value || '—'}
+    </span>
+  )
+}
+
+function RenderCell({ col, value, type, maxWorkload }) {
+  if (value == null || value === '')
+    return <span className="text-muted-foreground/50 italic text-xs">—</span>
+
+  if (col === 'health_status') return <HealthStatusBadge value={value} />
+
+  if (CURRENCY_COLS.has(col))
+    return <span className="font-mono tabular-nums">{formatCurrency(value)}</span>
+
+  if (col === 'total_responsibilities' && maxWorkload > 0) {
+    const pct = Math.min(100, Math.round((Number(value) / maxWorkload) * 100))
+    return (
+      <span className="flex items-center gap-2 min-w-[120px]">
+        <span className="font-mono tabular-nums text-xs w-6 shrink-0">{value}</span>
+        <span className="flex-1 h-2 bg-muted rounded-full overflow-hidden">
+          <span className="h-full bg-primary/60 rounded-full block" style={{ width: `${pct}%` }} />
+        </span>
+      </span>
+    )
+  }
+
+  if (col === 'venue_type') {
+    const isGift = String(value) === 'GiftShop'
+    return (
+      <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${
+        isGift
+          ? 'bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-300'
+          : 'bg-blue-100 text-blue-800 dark:bg-blue-900/40 dark:text-blue-300'
+      }`}>
+        {isGift ? 'Gift Shop' : 'Food Stand'}
+      </span>
+    )
+  }
+
+  if (col === 'role') {
+    return (
+      <span className="inline-block px-2 py-0.5 rounded-full text-xs font-medium bg-primary/10 text-primary capitalize">
+        {value}
+      </span>
+    )
+  }
+
+  if (type === 'date') return <span>{formatHumanDate(value) || String(value)}</span>
+
+  return <span>{String(value)}</span>
+}
+
+function KpiCards({ reportId, visibleRows }) {
+  const kpis = useMemo(() => computeKpis(reportId, visibleRows), [reportId, visibleRows])
+  if (!kpis.length) return null
+  return (
+    <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 mb-5">
+      {kpis.map((k) => (
+        <div
+          key={k.label}
+          className={`rounded-lg border p-3 flex flex-col gap-1 ${
+            k.warn ? 'border-amber-400/60 bg-amber-50 dark:bg-amber-950/20' : 'border-border bg-background'
+          }`}
+        >
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wide leading-tight">
+            {k.label}
+          </p>
+          <p className={`text-xl font-bold font-heading leading-tight tabular-nums ${
+            k.warn ? 'text-amber-700 dark:text-amber-400' : 'text-foreground'
+          }`}>
+            {k.value}
+          </p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+// Quick filter bars — purpose-built per report
+function QuickFilters({ reportId, rows, quickFilters, onChange, revenueDateFrom, revenueDateTo, onRevenueDateChange }) {
+  // Known statuses always shown; any extra DB values appended so nothing is hidden
+  const uniqueHealthStatuses = useMemo(() => {
+    const fromData = rows.map((r) => r.health_status).filter(Boolean)
+    const knownLower = new Set(KNOWN_HEALTH_STATUSES.map((s) => s.toLowerCase()))
+    const extras = [...new Set(fromData)].filter((s) => !knownLower.has(s.toLowerCase())).sort()
+    return [...KNOWN_HEALTH_STATUSES, ...extras]
+  }, [rows])
+  const uniqueEnclosures = useMemo(
+    () => [...new Set(rows.map((r) => r.enclosure_name).filter(Boolean))].sort(),
+    [rows]
+  )
+  const uniqueRoles = useMemo(
+    () => [...new Set(rows.map((r) => r.role).filter(Boolean))].sort(),
+    [rows]
+  )
+
+  const set = (key, value) => onChange({ ...quickFilters, [key]: value })
+
+  if (reportId === 'animal_health_summary') {
+    return (
+      <div className="flex flex-wrap gap-4 items-end">
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Health Status</label>
+          <select
+            value={quickFilters.healthStatus || 'all'}
+            onChange={(e) => set('healthStatus', e.target.value)}
+            className="px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm min-w-[180px]"
+          >
+            <option value="all">All statuses</option>
+            {uniqueHealthStatuses.map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+            <option value="no_status">No status set</option>
+            <option value="never_visited">Never visited by vet</option>
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Enclosure</label>
+          <select
+            value={quickFilters.enclosure || 'all'}
+            onChange={(e) => set('enclosure', e.target.value)}
+            className="px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm min-w-[180px]"
+          >
+            <option value="all">All enclosures</option>
+            {uniqueEnclosures.map((e) => (
+              <option key={e} value={e}>{e}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Visit Date Range</label>
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              value={quickFilters.visitDateFrom || ''}
+              onChange={(e) => set('visitDateFrom', e.target.value)}
+              className="px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
+            />
+            <span className="text-xs text-muted-foreground">to</span>
+            <input
+              type="date"
+              value={quickFilters.visitDateTo || ''}
+              min={quickFilters.visitDateFrom || undefined}
+              onChange={(e) => set('visitDateTo', e.target.value)}
+              className="px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
+            />
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Vet Spend ($)</label>
+          <div className="flex items-center gap-2">
+            <div className="flex items-center border border-border rounded-sm overflow-hidden">
+              <span className="px-2 py-2 text-xs text-muted-foreground bg-muted border-r border-border">Min</span>
+              <input
+                type="number"
+                min="0"
+                placeholder="0"
+                value={quickFilters.minCost || ''}
+                onChange={(e) => set('minCost', e.target.value)}
+                className="px-3 py-2 bg-background text-foreground text-sm w-24 outline-none"
+              />
+            </div>
+            <span className="text-xs text-muted-foreground">–</span>
+            <div className="flex items-center border border-border rounded-sm overflow-hidden">
+              <span className="px-2 py-2 text-xs text-muted-foreground bg-muted border-r border-border">Max</span>
+              <input
+                type="number"
+                min="0"
+                placeholder="∞"
+                value={quickFilters.maxCost || ''}
+                onChange={(e) => set('maxCost', e.target.value)}
+                className="px-3 py-2 bg-background text-foreground text-sm w-24 outline-none"
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (reportId === 'revenue_breakdown_by_venue') {
+    const activeType = quickFilters.venueType || 'all'
+    return (
+      <div className="flex flex-wrap gap-4 items-end">
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Venue Type</label>
+          <div className="flex rounded-sm border border-border overflow-hidden text-sm">
+            {[['all', 'All'], ['GiftShop', 'Gift Shop'], ['FoodStand', 'Food Stand']].map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => set('venueType', val)}
+                className={`px-3 py-2 font-heading font-semibold transition-colors ${
+                  activeType === val
+                    ? 'bg-primary text-primary-foreground'
+                    : 'bg-background text-foreground hover:bg-muted'
+                } ${val !== 'all' ? 'border-l border-border' : ''}`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Min Revenue</label>
+          <div className="flex items-center border border-border rounded-sm overflow-hidden">
+            <span className="px-2 py-2 text-sm text-muted-foreground bg-muted border-r border-border">$</span>
+            <input
+              type="number"
+              min="0"
+              placeholder="0"
+              value={quickFilters.minRevenue || ''}
+              onChange={(e) => set('minRevenue', e.target.value)}
+              className="px-3 py-2 bg-background text-foreground text-sm w-28 outline-none"
+            />
+          </div>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Date Range</label>
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              value={revenueDateFrom}
+              onChange={(e) => onRevenueDateChange('from', e.target.value)}
+              className="px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
+            />
+            <span className="text-xs text-muted-foreground">to</span>
+            <input
+              type="date"
+              value={revenueDateTo}
+              min={revenueDateFrom || undefined}
+              onChange={(e) => onRevenueDateChange('to', e.target.value)}
+              className="px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
+            />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  if (reportId === 'worker_workload') {
+    return (
+      <div className="flex flex-wrap gap-4 items-end">
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Role</label>
+          <select
+            value={quickFilters.role || 'all'}
+            onChange={(e) => set('role', e.target.value)}
+            className="px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm min-w-[160px]"
+          >
+            <option value="all">All roles</option>
+            {uniqueRoles.map((r) => (
+              <option key={r} value={r} className="capitalize">{r}</option>
+            ))}
+          </select>
+        </div>
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Min Workload</label>
+          <input
+            type="number"
+            min="0"
+            placeholder="0"
+            value={quickFilters.minWorkload || ''}
+            onChange={(e) => set('minWorkload', e.target.value)}
+            className="px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm w-28"
+          />
+        </div>
+      </div>
+    )
+  }
+
+  return null
+}
+
+function RowDetailsModal({ open, onClose, title, row, columns, columnTypes, reportId, maxWorkload }) {
   if (!open) return null
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" aria-modal="true" role="dialog">
       <div className="absolute inset-0 bg-black/50" onClick={onClose} aria-hidden="true" />
-      <div className="relative w-full max-w-3xl max-h-[90vh] overflow-y-auto rounded-lg bg-card shadow-xl border border-border p-6">
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="font-heading text-xl font-bold text-foreground">{title}</h2>
+      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-lg bg-card shadow-xl border border-border p-6">
+        <div className="flex items-center justify-between mb-5">
+          <h2 className="font-heading text-lg font-bold text-foreground">{title}</h2>
           <button
             type="button"
             onClick={onClose}
             className="p-2 rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
             aria-label="Close"
           >
-            <X size={20} />
+            <X size={18} />
           </button>
         </div>
-        <pre className="text-xs whitespace-pre-wrap break-words bg-background border border-border rounded-sm p-4 text-foreground overflow-x-auto">
-          {JSON.stringify(row ?? {}, null, 2)}
-        </pre>
+        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
+          {columns.map((col) => {
+            const value = row?.[col]
+            const type = columnTypes[col] || 'text'
+            return (
+              <div key={col} className="flex flex-col gap-1 border-b border-border/50 pb-3">
+                <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                  {colLabel(reportId, col)}
+                </dt>
+                <dd className="text-sm text-foreground">
+                  <RenderCell col={col} value={value} type={type} maxWorkload={maxWorkload} />
+                </dd>
+              </div>
+            )
+          })}
+        </dl>
       </div>
     </div>
   )
 }
+
+// ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function AdminReportsPage() {
   const [profile, setProfile] = useState(null)
@@ -116,13 +602,29 @@ export default function AdminReportsPage() {
   const [reportError, setReportError] = useState(null)
   const [columns, setColumns] = useState([])
   const [rows, setRows] = useState([])
+  const [lastLoadedAt, setLastLoadedAt] = useState(null)
 
-  const [globalSearch, setGlobalSearch] = useState('')
-  const [filters, setFilters] = useState([]) // { id, col, type, value?, min?, max?, from?, to? }
-  const [draftCol, setDraftCol] = useState('')
-  const [sort, setSort] = useState({ col: null, dir: 'asc' }) // dir: asc|desc
+  const [search, setSearch] = useState('')
+  const [quickFilters, setQuickFilters] = useState({})
+  const [sort, setSort] = useState({ col: null, dir: 'asc' })
+
+  // Revenue date filters cause a server re-fetch (the view aggregates, so filtering must be server-side)
+  const [revenueDateFrom, setRevenueDateFrom] = useState('')
+  const [revenueDateTo, setRevenueDateTo] = useState('')
 
   const [openRow, setOpenRow] = useState(null)
+
+  // The full API URL for the current report — changing dates re-triggers the fetch
+  const reportApiUrl = useMemo(() => {
+    if (!selectedReportId) return null
+    if (selectedReportId === 'revenue_breakdown_by_venue' && (revenueDateFrom || revenueDateTo)) {
+      const params = new URLSearchParams()
+      if (revenueDateFrom) params.set('from', revenueDateFrom)
+      if (revenueDateTo) params.set('to', revenueDateTo)
+      return `/api/admin/reports/${selectedReportId}?${params.toString()}`
+    }
+    return `/api/admin/reports/${selectedReportId}`
+  }, [selectedReportId, revenueDateFrom, revenueDateTo])
 
   useEffect(() => {
     let cancelled = false
@@ -132,23 +634,12 @@ export default function AdminReportsPage() {
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
       .then((d) => {
         if (cancelled) return
-        if (normalizeRole(d?.role) !== 'admin') {
-          setAuthError(true)
-          setProfile(null)
-          return
-        }
+        if (normalizeRole(d?.role) !== 'admin') { setAuthError(true); setProfile(null); return }
         setProfile(d)
       })
-      .catch(() => {
-        if (!cancelled) setAuthError(true)
-      })
-      .finally(() => {
-        if (!cancelled) setAuthLoading(false)
-      })
-
-    return () => {
-      cancelled = true
-    }
+      .catch(() => { if (!cancelled) setAuthError(true) })
+      .finally(() => { if (!cancelled) setAuthLoading(false) })
+    return () => { cancelled = true }
   }, [])
 
   useEffect(() => {
@@ -163,34 +654,36 @@ export default function AdminReportsPage() {
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
         if (!cancelled) setReports(Array.isArray(data) ? data : [])
       } catch (e) {
-        if (!cancelled) {
-          setReports([])
-          setReportsError(`Could not load reports. ${e?.message || ''}`.trim())
-        }
+        if (!cancelled) { setReports([]); setReportsError(`Could not load reports. ${e?.message || ''}`.trim()) }
       } finally {
         if (!cancelled) setReportsLoading(false)
       }
     }
     loadReports()
-    return () => {
-      cancelled = true
-    }
+    return () => { cancelled = true }
   }, [profile])
 
+  // Reset client-side filters when the selected report changes
   useEffect(() => {
-    if (!selectedReportId) return
+    setSearch('')
+    setQuickFilters({})
+    setSort({ col: null, dir: 'asc' })
+    setRevenueDateFrom('')
+    setRevenueDateTo('')
+  }, [selectedReportId])
+
+  // Fetch report data — re-runs whenever the API URL changes (covers date filter changes)
+  useEffect(() => {
+    if (!reportApiUrl) return
     let cancelled = false
     async function loadReport() {
       setReportLoading(true)
       setReportError(null)
       setColumns([])
       setRows([])
-      setGlobalSearch('')
-      setFilters([])
-      setDraftCol('')
-      setSort({ col: null, dir: 'asc' })
+      setLastLoadedAt(null)
       try {
-        const res = await api(`/api/admin/reports/${selectedReportId}`)
+        const res = await api(reportApiUrl)
         const data = await res.json().catch(() => ({}))
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
         const cols = Array.isArray(data?.columns) ? data.columns : []
@@ -198,7 +691,7 @@ export default function AdminReportsPage() {
         if (!cancelled) {
           setColumns(cols)
           setRows(rws)
-          setDraftCol(cols[0] || '')
+          setLastLoadedAt(new Date())
         }
       } catch (e) {
         if (!cancelled) setReportError(`Could not load report. ${e?.message || ''}`.trim())
@@ -207,10 +700,8 @@ export default function AdminReportsPage() {
       }
     }
     loadReport()
-    return () => {
-      cancelled = true
-    }
-  }, [selectedReportId])
+    return () => { cancelled = true }
+  }, [reportApiUrl])
 
   const columnTypes = useMemo(() => {
     const m = {}
@@ -219,35 +710,62 @@ export default function AdminReportsPage() {
   }, [columns, rows])
 
   const filteredRows = useMemo(() => {
-    const q = globalSearch.trim()
-    const activeFilters = filters.filter((f) => f?.col && f?.type)
-    if (!q && activeFilters.length === 0) return rows
+    let result = rows
 
-    return rows.filter((r) => {
-      if (!rowMatchesGlobal(r, columns, q)) return false
-
-      for (const f of activeFilters) {
-        const v = r?.[f.col]
-        if (f.type === 'text') {
-          const needle = String(f.value ?? '').trim().toLowerCase()
-          if (!needle) continue
-          const hay = v == null ? '' : String(v).toLowerCase()
-          if (!hay.includes(needle)) return false
-        } else if (f.type === 'number') {
-          const n = v == null || v === '' ? null : Number(v)
-          if (f.min != null && f.min !== '' && (n == null || n < Number(f.min))) return false
-          if (f.max != null && f.max !== '' && (n == null || n > Number(f.max))) return false
-        } else if (f.type === 'date') {
-          const s = v == null ? '' : String(v)
-          const day = s.slice(0, 10)
-          if (f.from && day && day < f.from) return false
-          if (f.to && day && day > f.to) return false
-        }
+    if (selectedReportId === 'animal_health_summary') {
+      const { healthStatus, enclosure, visitDateFrom, visitDateTo, minCost, maxCost } = quickFilters
+      if (healthStatus === 'never_visited') {
+        result = result.filter((r) => r.latest_visit_date == null)
+      } else if (healthStatus === 'no_status') {
+        result = result.filter((r) => !r.health_status)
+      } else if (healthStatus && healthStatus !== 'all') {
+        // Exact case-insensitive match against the real DB value
+        const target = healthStatus.toLowerCase()
+        result = result.filter((r) => String(r.health_status ?? '').toLowerCase() === target)
       }
+      if (enclosure && enclosure !== 'all') {
+        result = result.filter((r) => r.enclosure_name === enclosure)
+      }
+      if (visitDateFrom) {
+        result = result.filter((r) => r.latest_visit_date != null && r.latest_visit_date >= visitDateFrom)
+      }
+      if (visitDateTo) {
+        result = result.filter((r) => r.latest_visit_date != null && r.latest_visit_date <= visitDateTo)
+      }
+      if (minCost && Number(minCost) > 0) {
+        result = result.filter((r) => Number(r.total_vet_spend) >= Number(minCost))
+      }
+      if (maxCost && Number(maxCost) > 0) {
+        result = result.filter((r) => Number(r.total_vet_spend) <= Number(maxCost))
+      }
+    }
 
-      return true
-    })
-  }, [rows, columns, globalSearch, filters])
+    if (selectedReportId === 'revenue_breakdown_by_venue') {
+      const { venueType, minRevenue } = quickFilters
+      if (venueType && venueType !== 'all') {
+        result = result.filter((r) => r.venue_type === venueType)
+      }
+      if (minRevenue && Number(minRevenue) > 0) {
+        result = result.filter((r) => Number(r.total_revenue) >= Number(minRevenue))
+      }
+    }
+
+    if (selectedReportId === 'worker_workload') {
+      const { role, minWorkload } = quickFilters
+      if (role && role !== 'all') {
+        result = result.filter((r) => r.role === role)
+      }
+      if (minWorkload && Number(minWorkload) > 0) {
+        result = result.filter((r) => Number(r.total_responsibilities) >= Number(minWorkload))
+      }
+    }
+
+    if (search.trim()) {
+      result = result.filter((r) => rowMatchesSearch(r, columns, search))
+    }
+
+    return result
+  }, [rows, columns, search, quickFilters, selectedReportId])
 
   const visibleRows = useMemo(() => {
     if (!sort?.col) return filteredRows
@@ -265,20 +783,40 @@ export default function AdminReportsPage() {
     return copy
   }, [filteredRows, sort, columnTypes])
 
-  function addFilter() {
-    const col = draftCol
-    if (!col) return
-    const type = columnTypes[col] || 'text'
-    const id = `${col}:${Date.now()}:${Math.random().toString(16).slice(2)}`
-    const base = { id, col, type }
-    if (type === 'number') setFilters((fs) => [...fs, { ...base, min: '', max: '' }])
-    else if (type === 'date') setFilters((fs) => [...fs, { ...base, from: '', to: '' }])
-    else setFilters((fs) => [...fs, { ...base, value: '' }])
+  const maxWorkload = useMemo(
+    () => Math.max(0, ...rows.map((r) => Number(r.total_responsibilities) || 0)),
+    [rows]
+  )
+
+  const hasActiveFilters = useMemo(() => {
+    if (search.trim()) return true
+    if (revenueDateFrom || revenueDateTo) return true
+    return Object.entries(quickFilters).some(([k, v]) => {
+      if (!v) return false
+      if (['venueType', 'healthStatus', 'role', 'enclosure'].includes(k) && v === 'all') return false
+      if (['minRevenue', 'minWorkload'].includes(k) && Number(v) <= 0) return false
+      return true
+    })
+  }, [search, quickFilters, revenueDateFrom, revenueDateTo])
+
+  const contextLine = useMemo(
+    () => rows.length > 0
+      ? buildContextLine(selectedReportId, rows, visibleRows, quickFilters, search, sort, revenueDateFrom, revenueDateTo)
+      : null,
+    [selectedReportId, rows, visibleRows, quickFilters, search, sort, revenueDateFrom, revenueDateTo]
+  )
+
+  function handleRevenueDateChange(which, value) {
+    if (which === 'from') setRevenueDateFrom(value)
+    else setRevenueDateTo(value)
   }
 
   function clearAllFilters() {
-    setGlobalSearch('')
-    setFilters([])
+    setSearch('')
+    setQuickFilters({})
+    setSort({ col: null, dir: 'asc' })
+    setRevenueDateFrom('')
+    setRevenueDateTo('')
   }
 
   function toggleSort(col) {
@@ -336,7 +874,8 @@ export default function AdminReportsPage() {
         )}
       </div>
 
-      <div className="grid lg:grid-cols-[340px_1fr] gap-6">
+      <div className="grid lg:grid-cols-[300px_1fr] gap-6">
+        {/* Sidebar */}
         <aside className="bg-card border border-border rounded-lg p-4 h-fit">
           <p className="font-heading text-sm font-semibold text-foreground mb-2">Built-in reports</p>
           {reportsLoading ? (
@@ -359,40 +898,67 @@ export default function AdminReportsPage() {
                     onClick={() => setSelectedReportId(r.id)}
                     className={[
                       'text-left p-3 rounded-sm border transition-colors',
-                      active
-                        ? 'border-primary bg-primary/10'
-                        : 'border-border bg-background hover:bg-muted',
+                      active ? 'border-primary bg-primary/10' : 'border-border bg-background hover:bg-muted',
                     ].join(' ')}
                   >
                     <p className="font-heading text-sm font-semibold text-foreground">{r.label}</p>
-                    {r.description && <p className="text-xs text-muted-foreground mt-1">{r.description}</p>}
+                    {r.description && (
+                      <p className="text-xs text-muted-foreground mt-1">{r.description}</p>
+                    )}
                   </button>
                 )
               })}
             </div>
           )}
-
           <div className="mt-4 pt-4 border-t border-border text-xs text-muted-foreground">
-            Data is loaded from the database views and filtered client-side (up to 500 rows per report).
+            Data is loaded from database views (up to 500 rows per report).
           </div>
         </aside>
 
+        {/* Main content */}
         <section className="min-w-0">
           {!selectedReportId ? (
             <div className="bg-card border border-border rounded-lg p-6">
-              <p className="text-muted-foreground">Select a report to view results and apply filters.</p>
+              <p className="text-muted-foreground">Select a report from the sidebar to view results.</p>
             </div>
           ) : (
             <div className="bg-card border border-border rounded-lg p-4">
-              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4 mb-4">
+              {/* Report header */}
+              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
                 <div className="min-w-0">
-                  <p className="font-heading text-lg font-bold text-foreground truncate">{selectedReport?.label || 'Report'}</p>
-                  {selectedReport?.description && (
-                    <p className="text-sm text-muted-foreground mt-1">{selectedReport.description}</p>
+                  <p className="font-heading text-lg font-bold text-foreground">
+                    {selectedReport?.label || 'Report'}
+                  </p>
+                  {/* Dynamic context line — reflects current filter state */}
+                  {!reportLoading && contextLine && (
+                    <p className={`text-sm mt-0.5 transition-colors ${
+                      hasActiveFilters ? 'text-primary font-medium' : 'text-muted-foreground'
+                    }`}>
+                      {contextLine}
+                    </p>
+                  )}
+                  {lastLoadedAt && !reportLoading && (
+                    <p className="text-xs text-muted-foreground/60 mt-1">
+                      Last loaded:{' '}
+                      {lastLoadedAt.toLocaleString('en-US', {
+                        month: 'short', day: 'numeric', year: 'numeric',
+                        hour: 'numeric', minute: '2-digit',
+                      })}
+                    </p>
                   )}
                 </div>
-                <div className="text-sm text-muted-foreground shrink-0">
-                  {reportLoading ? 'Loading…' : `${visibleRows.length} / ${rows.length} rows`}
+                <div className="flex items-center gap-2 shrink-0">
+                  {!reportLoading && rows.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => exportCsv(selectedReportId, columns, visibleRows, columnTypes)}
+                      className="flex items-center gap-1.5 font-heading text-xs font-semibold tracking-wider px-3 py-1.5 rounded-sm border border-border text-foreground hover:bg-muted transition-colors"
+                      title="Export current view to CSV"
+                    >
+                      <Download size={13} aria-hidden />
+                      Export CSV
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -404,161 +970,45 @@ export default function AdminReportsPage() {
               ) : reportError ? (
                 <p className="text-sm text-red-600 dark:text-red-400 py-4">{reportError}</p>
               ) : rows.length === 0 ? (
-                <p className="text-sm text-muted-foreground py-4">No rows returned.</p>
+                <p className="text-sm text-muted-foreground py-4">No rows returned for the selected criteria.</p>
               ) : (
                 <>
-                  <div className="flex flex-col gap-3 mb-4">
-                    <div className="flex flex-col sm:flex-row gap-3">
-                      <input
-                        type="text"
-                        value={globalSearch}
-                        onChange={(e) => setGlobalSearch(e.target.value)}
-                        className="w-full sm:flex-1 px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
-                        placeholder="Global search (matches any column)…"
+                  {/* KPI cards — driven by visibleRows so they update with filters */}
+                  <KpiCards reportId={selectedReportId} visibleRows={visibleRows} />
+
+                  {/* Filters */}
+                  <div className="flex flex-col gap-3 mb-4 p-3 rounded-sm border border-border bg-background/50">
+                    <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-end justify-between">
+                      <QuickFilters
+                        reportId={selectedReportId}
+                        rows={rows}
+                        quickFilters={quickFilters}
+                        onChange={setQuickFilters}
+                        revenueDateFrom={revenueDateFrom}
+                        revenueDateTo={revenueDateTo}
+                        onRevenueDateChange={handleRevenueDateChange}
                       />
-                      <button
-                        type="button"
-                        onClick={clearAllFilters}
-                        className="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm border border-border text-foreground hover:bg-muted"
-                      >
-                        Clear filters
-                      </button>
+                      {hasActiveFilters && (
+                        <button
+                          type="button"
+                          onClick={clearAllFilters}
+                          className="flex items-center gap-1.5 font-heading text-xs font-semibold tracking-wider px-3 py-2 rounded-sm border border-border text-foreground hover:bg-muted shrink-0"
+                        >
+                          <X size={12} aria-hidden />
+                          Clear all
+                        </button>
+                      )}
                     </div>
-
-                    <div className="flex flex-col lg:flex-row gap-3 lg:items-end">
-                      <div className="flex-1">
-                        <label className="block text-xs font-medium text-muted-foreground mb-1">Add column filter</label>
-                        <div className="flex flex-col sm:flex-row gap-2">
-                          <select
-                            value={draftCol}
-                            onChange={(e) => setDraftCol(e.target.value)}
-                            className="w-full sm:w-72 px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
-                          >
-                            {columns.map((c) => (
-                              <option key={c} value={c}>
-                                {c} ({columnTypes[c]})
-                              </option>
-                            ))}
-                          </select>
-                          <button
-                            type="button"
-                            onClick={addFilter}
-                            className="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-primary text-primary-foreground hover:opacity-90"
-                          >
-                            Add filter
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-
-                    {filters.length > 0 && (
-                      <div className="flex flex-col gap-2">
-                        {filters.map((f) => (
-                          <div key={f.id} className="flex flex-col sm:flex-row sm:items-end gap-2 p-3 rounded-sm border border-border bg-background">
-                            <div className="sm:w-72">
-                              <label className="block text-xs font-medium text-muted-foreground mb-1">Column</label>
-                              <select
-                                value={f.col}
-                                onChange={(e) => {
-                                  const col = e.target.value
-                                  const type = columnTypes[col] || 'text'
-                                  setFilters((fs) =>
-                                    fs.map((x) => {
-                                      if (x.id !== f.id) return x
-                                      if (type === 'number') return { id: x.id, col, type, min: '', max: '' }
-                                      if (type === 'date') return { id: x.id, col, type, from: '', to: '' }
-                                      return { id: x.id, col, type, value: '' }
-                                    })
-                                  )
-                                }}
-                                className="w-full px-3 py-2 rounded-sm border border-border bg-card text-foreground text-sm"
-                              >
-                                {columns.map((c) => (
-                                  <option key={c} value={c}>
-                                    {c} ({columnTypes[c]})
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
-
-                            {f.type === 'number' ? (
-                              <>
-                                <div className="flex-1">
-                                  <label className="block text-xs font-medium text-muted-foreground mb-1">Min</label>
-                                  <input
-                                    type="number"
-                                    value={f.min ?? ''}
-                                    onChange={(e) =>
-                                      setFilters((fs) => fs.map((x) => (x.id === f.id ? { ...x, min: e.target.value } : x)))
-                                    }
-                                    className="w-full px-3 py-2 rounded-sm border border-border bg-card text-foreground text-sm"
-                                  />
-                                </div>
-                                <div className="flex-1">
-                                  <label className="block text-xs font-medium text-muted-foreground mb-1">Max</label>
-                                  <input
-                                    type="number"
-                                    value={f.max ?? ''}
-                                    onChange={(e) =>
-                                      setFilters((fs) => fs.map((x) => (x.id === f.id ? { ...x, max: e.target.value } : x)))
-                                    }
-                                    className="w-full px-3 py-2 rounded-sm border border-border bg-card text-foreground text-sm"
-                                  />
-                                </div>
-                              </>
-                            ) : f.type === 'date' ? (
-                              <>
-                                <div className="flex-1">
-                                  <label className="block text-xs font-medium text-muted-foreground mb-1">From</label>
-                                  <input
-                                    type="date"
-                                    value={f.from ?? ''}
-                                    onChange={(e) =>
-                                      setFilters((fs) => fs.map((x) => (x.id === f.id ? { ...x, from: e.target.value } : x)))
-                                    }
-                                    className="w-full px-3 py-2 rounded-sm border border-border bg-card text-foreground text-sm"
-                                  />
-                                </div>
-                                <div className="flex-1">
-                                  <label className="block text-xs font-medium text-muted-foreground mb-1">To</label>
-                                  <input
-                                    type="date"
-                                    value={f.to ?? ''}
-                                    onChange={(e) =>
-                                      setFilters((fs) => fs.map((x) => (x.id === f.id ? { ...x, to: e.target.value } : x)))
-                                    }
-                                    className="w-full px-3 py-2 rounded-sm border border-border bg-card text-foreground text-sm"
-                                  />
-                                </div>
-                              </>
-                            ) : (
-                              <div className="flex-1">
-                                <label className="block text-xs font-medium text-muted-foreground mb-1">Contains</label>
-                                <input
-                                  type="text"
-                                  value={f.value ?? ''}
-                                  onChange={(e) =>
-                                    setFilters((fs) => fs.map((x) => (x.id === f.id ? { ...x, value: e.target.value } : x)))
-                                  }
-                                  className="w-full px-3 py-2 rounded-sm border border-border bg-card text-foreground text-sm"
-                                  placeholder="Type to filter…"
-                                />
-                              </div>
-                            )}
-
-                            <button
-                              type="button"
-                              onClick={() => setFilters((fs) => fs.filter((x) => x.id !== f.id))}
-                              className="self-start sm:self-end font-heading text-sm font-semibold tracking-wider px-3 py-2 rounded-sm border border-border text-foreground hover:bg-muted"
-                            >
-                              Remove
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      className="w-full px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
+                      placeholder="Search by name, species, enclosure…"
+                    />
                   </div>
 
+                  {/* Data table */}
                   <div className="overflow-x-auto border border-border rounded-sm">
                     <table className="min-w-full text-sm">
                       <thead className="bg-muted/40 sticky top-0">
@@ -576,7 +1026,7 @@ export default function AdminReportsPage() {
                                   onClick={() => toggleSort(c)}
                                   className={active ? 'text-primary' : 'text-foreground hover:text-primary'}
                                 >
-                                  {c}
+                                  {colLabel(selectedReportId, c)}
                                   <span className="text-xs">{indicator}</span>
                                 </button>
                               </th>
@@ -600,7 +1050,12 @@ export default function AdminReportsPage() {
                             >
                               {columns.map((c) => (
                                 <td key={c} className="px-3 py-2 text-foreground/90 whitespace-nowrap">
-                                  {formatCellValue(r?.[c], columnTypes[c])}
+                                  <RenderCell
+                                    col={c}
+                                    value={r?.[c]}
+                                    type={columnTypes[c] || 'text'}
+                                    maxWorkload={maxWorkload}
+                                  />
                                 </td>
                               ))}
                             </tr>
@@ -611,7 +1066,7 @@ export default function AdminReportsPage() {
                   </div>
 
                   <div className="mt-3 text-xs text-muted-foreground">
-                    Tip: click a row to view full details.
+                    Click a row to view full details. Export CSV respects current filters.
                   </div>
                 </>
               )}
@@ -625,8 +1080,11 @@ export default function AdminReportsPage() {
         onClose={() => setOpenRow(null)}
         title={selectedReport?.label || 'Row details'}
         row={openRow}
+        columns={columns}
+        columnTypes={columnTypes}
+        reportId={selectedReportId}
+        maxWorkload={maxWorkload}
       />
     </div>
   )
 }
-

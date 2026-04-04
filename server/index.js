@@ -1682,7 +1682,7 @@ async function handleAdmin(req, url) {
   if (path === '/api/admin/reports' && method === 'GET')
     return await adminListReports();
   if (reportIdMatch && method === 'GET')
-    return await adminGetReport(reportIdMatch[1]);
+    return await adminGetReport(reportIdMatch[1], url);
 
   if (path === '/api/admin/species' && method === 'GET')
     return await adminListSpecies();
@@ -1788,13 +1788,78 @@ async function adminListReports() {
   };
 }
 
-async function adminGetReport(reportId) {
+async function adminGetReport(reportId, url) {
   const def = ADMIN_REPORTS.find((r) => r.id === reportId);
   if (!def) return { data: { error: 'Unknown report' }, status: 404 };
 
+  const isValidDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+  const rawFrom = url?.searchParams?.get('from') ?? null;
+  const rawTo   = url?.searchParams?.get('to')   ?? null;
+  const fromDate = isValidDate(rawFrom) ? rawFrom : null;
+  const toDate   = isValidDate(rawTo)   ? rawTo   : null;
+
   const conn = await pool.getConnection();
   try {
-    const [rows] = await conn.execute(`SELECT * FROM ${def.view} LIMIT 500`);
+    let queryStr;
+    let queryParams = [];
+
+    if (def.id === 'revenue_breakdown_by_venue' && (fromDate || toDate)) {
+      const dateClauses = [];
+      if (fromDate) { dateClauses.push('DATE(t.transaction_time) >= ?'); queryParams.push(fromDate); }
+      if (toDate)   { dateClauses.push('DATE(t.transaction_time) <= ?'); queryParams.push(toDate); }
+      const dateWhere = ' AND ' + dateClauses.join(' AND ');
+
+      queryStr = `
+        WITH sales AS (
+          SELECT
+            CASE WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop'
+                 WHEN t.food_stand_id IS NOT NULL THEN 'FoodStand'
+                 ELSE 'Unknown' END AS venue_type,
+            COALESCE(t.gift_shop_id, t.food_stand_id) AS venue_id,
+            COALESCE(gs.name, fs.name) AS venue_name,
+            ti.product_id,
+            SUM(ti.quantity) AS qty_sold,
+            SUM(ti.quantity * ti.product_price) AS product_revenue
+          FROM \`Transaction\` t
+          JOIN TransactionItem ti ON ti.transaction_id = t.transaction_id
+          LEFT JOIN GiftShop gs ON gs.gift_shop_id = t.gift_shop_id AND gs.is_active = 1
+          LEFT JOIN FoodStand fs ON fs.food_stand_id = t.food_stand_id AND fs.is_active = 1
+          WHERE (t.gift_shop_id IS NOT NULL OR t.food_stand_id IS NOT NULL)
+            AND (
+              (t.gift_shop_id IS NOT NULL AND gs.gift_shop_id IS NOT NULL)
+              OR (t.food_stand_id IS NOT NULL AND fs.food_stand_id IS NOT NULL)
+            )
+            ${dateWhere}
+          GROUP BY
+            CASE WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop'
+                 WHEN t.food_stand_id IS NOT NULL THEN 'FoodStand'
+                 ELSE 'Unknown' END,
+            COALESCE(t.gift_shop_id, t.food_stand_id),
+            COALESCE(gs.name, fs.name),
+            ti.product_id
+        ),
+        totals AS (
+          SELECT venue_type, venue_id, venue_name, SUM(product_revenue) AS total_revenue
+          FROM sales GROUP BY venue_type, venue_id, venue_name
+        ),
+        ranked AS (
+          SELECT s.*, RANK() OVER (PARTITION BY s.venue_type, s.venue_id ORDER BY s.qty_sold DESC) AS rnk
+          FROM sales s
+        )
+        SELECT t.venue_type, t.venue_id, t.venue_name, t.total_revenue,
+               r.product_id AS top_product_id, p.name AS top_product_name,
+               r.qty_sold AS top_product_qty, r.product_revenue AS top_product_revenue
+        FROM totals t
+        JOIN ranked r ON r.venue_type = t.venue_type AND r.venue_id = t.venue_id
+                      AND r.venue_name = t.venue_name AND r.rnk = 1
+        LEFT JOIN Product p ON p.product_id = r.product_id
+        LIMIT 500
+      `;
+    } else {
+      queryStr = `SELECT * FROM ${def.view} LIMIT 500`;
+    }
+
+    const [rows] = await conn.execute(queryStr, queryParams);
     const columns =
       Array.isArray(rows) && rows.length > 0 && rows[0] && typeof rows[0] === 'object'
         ? Object.keys(rows[0])

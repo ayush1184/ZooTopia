@@ -390,7 +390,9 @@ CREATE VIEW v_animal_health_summary AS
 SELECT
   a.animal_id,
   a.name AS animal_name,
+  a.common_name AS species,
   e.name AS enclosure_name,
+  a.health_status,
   vr_latest.visit_date AS latest_visit_date,
   vr_latest.diagnosis AS latest_diagnosis,
   vr_latest.treatment AS latest_treatment,
@@ -498,6 +500,7 @@ SELECT
   w.worker_id,
   CONCAT(w.first_name, ' ', w.last_name) AS worker_name,
   w.role,
+  enc.name AS enclosure_name,
   COALESCE(fs_cnt.feeding_schedule_count, 0) AS feeding_schedule_count,
   COALESCE(vr_cnt.vet_record_count, 0) AS vet_record_count,
   COALESCE(ev_cnt.events_count, 0) AS events_count,
@@ -507,6 +510,7 @@ SELECT
     + COALESCE(ev_cnt.events_count, 0)
   ) AS total_responsibilities
 FROM Worker w
+LEFT JOIN Enclosure enc ON enc.enclosure_id = w.enclosure_id
 LEFT JOIN (
   SELECT worker_id, COUNT(*) AS feeding_schedule_count
   FROM FeedingSchedule
