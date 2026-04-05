@@ -31,6 +31,15 @@ function getAnimalImage(speciesName = '') {
     redfox:    '/zoo-animal-pics/redfox1.jpg',
     redpanda:  '/zoo-animal-pics/redpanda1.jpg',
     tiger:     '/zoo-animal-pics/tiger1.avif',
+    panda:     '/zoo-animal-pics/panda1.jpg',
+    poisondartfrog: '/zoo-animal-pics/poisondartfrog1.jpg',
+    koala:     '/zoo-animal-pics/koala1.webp',
+    peacock:   '/zoo-animal-pics/peacock1.webp',
+    hippopotamus: '/zoo-animal-pics/hippo1.jpg',
+    gorilla:   '/zoo-animal-pics/gorilla1.jpg',
+    lion:      '/zoo-animal-pics/lion1.jpg',
+    penguin:  '/zoo-animal-pics/penguin1.jpg',
+
   }
   const match = Object.keys(imageMap).find(key => normalized.includes(key))
   return match ? imageMap[match] : null
