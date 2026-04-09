@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from 'react'
+import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { Ticket, CalendarDays, Minus, Plus } from 'lucide-react'
 import { apiUrl } from '../apiBase'
@@ -11,6 +11,42 @@ import {
 
 const MAX_QTY = 99
 
+function isExcludedApiTicket(t) {
+  const name = String(t?.age_group ?? '').toLowerCase()
+  if (/standard\s+entry/.test(name)) return true
+  if (/family\s+pass/.test(name)) return true
+  if (/annual\s+member/.test(name)) return true
+  return false
+}
+
+/**
+ * Shown when /api/tickets fails or before API rows; ids must match mysql-init default ticket_type rows.
+ * Purchases use these numeric ids — they insert into Ticket like any other ticket_type.
+ */
+const FALLBACK_TICKETS = [
+  {
+    ticket_id: 1,
+    age_group: 'Adult ticket',
+    price: 29.99,
+    valid_days: 1,
+    description: 'General admission for ages 13–64.',
+  },
+  {
+    ticket_id: 2,
+    age_group: 'Child ticket',
+    price: 19.99,
+    valid_days: 1,
+    description: 'General admission for ages 3–12.',
+  },
+  {
+    ticket_id: 3,
+    age_group: 'Senior ticket',
+    price: 24.99,
+    valid_days: 1,
+    description: 'General admission for ages 65+.',
+  },
+]
+
 function formatPriceUsd(value) {
   if (value == null || value === '') return '—'
   const n = Number(value)
@@ -18,18 +54,72 @@ function formatPriceUsd(value) {
   return n.toLocaleString(undefined, { style: 'currency', currency: 'USD' })
 }
 
+function buildCartLines(cart, ticketById) {
+  return Object.entries(cart)
+    .filter(([, qty]) => qty > 0)
+    .map(([ticketId, quantity]) => {
+      const t = ticketById.get(ticketId) ?? ticketById.get(Number(ticketId))
+      const id = t?.ticket_id ?? ticketId
+      const name = t?.age_group ?? `Ticket ${ticketId}`
+      const priceNum = t != null && t.price != null && t.price !== '' ? Number(t.price) : NaN
+      const unit = Number.isNaN(priceNum) ? null : priceNum
+      const subtotal = unit != null ? unit * quantity : null
+      return { ticketId: id, name, quantity, unitPrice: unit, subtotal }
+    })
+}
+
+function cartTotalFromLines(lines) {
+  let sum = 0
+  let hasUnknown = false
+  for (const line of lines) {
+    if (line.subtotal == null) hasUnknown = true
+    else sum += line.subtotal
+  }
+  if (lines.length === 0) return null
+  if (hasUnknown) return null
+  return sum
+}
+
+function purchaseItemsFromQuantities(quantities) {
+  const items = []
+  for (const [k, q] of Object.entries(quantities)) {
+    const qty = Math.floor(Number(q))
+    if (qty <= 0) continue
+    if (String(k).startsWith('static-')) continue
+    const id = Number(k)
+    if (Number.isFinite(id) && id > 0) items.push({ ticket_type_id: id, quantity: qty })
+  }
+  return items
+}
+
+function stripNumericQuantities(prev) {
+  const next = { ...prev }
+  for (const k of Object.keys(next)) {
+    if (String(k).startsWith('static-')) continue
+    const id = Number(k)
+    if (Number.isFinite(id) && id > 0) delete next[k]
+  }
+  return next
+}
+
 export default function TicketsPage() {
   const [tickets, setTickets] = useState([])
   const [loading, setLoading] = useState(true)
-  const [error, setError] = useState(null)
+  const [fetchError, setFetchError] = useState(null)
   const [user, setUser] = useState(() => getStoredUser())
-  /** ticket_type_id -> quantity (0–MAX_QTY), only persisted when logged in as customer */
+  /** Cart: ticket_id -> quantity in checkout (persisted for customers) */
   const [quantities, setQuantities] = useState({})
+  /** Draft counter only (+/−); committed to cart via “Add to Cart” */
+  const [draftQuantities, setDraftQuantities] = useState({})
   const [checkoutBusy, setCheckoutBusy] = useState(false)
-  const [checkoutError, setCheckoutError] = useState(null)
-  const [checkoutSuccess, setCheckoutSuccess] = useState(false)
+  /** After “Add to Cart”, scroll cart into view */
+  const [cartPanelOpen, setCartPanelOpen] = useState(false)
+  const cartSectionRef = useRef(null)
+  /** Bottom toast after checkout: success | error */
+  const [toast, setToast] = useState(null)
 
   const customerId = user?.customer_id != null ? user.customer_id : null
+  const canCart = customerId != null
 
   useEffect(() => {
     function onAuth() {
@@ -41,7 +131,6 @@ export default function TicketsPage() {
 
   useEffect(() => {
     if (customerId == null) {
-      setQuantities({})
       return
     }
     setQuantities(loadTicketCart(customerId))
@@ -55,16 +144,16 @@ export default function TicketsPage() {
         if (cancelled) return
         if (!res.ok) {
           const data = await res.json().catch(() => ({}))
-          setError(data.error || 'Failed to load tickets')
+          setFetchError(data.error || 'Failed to load tickets')
           setTickets([])
           return
         }
         const data = await res.json()
         setTickets(Array.isArray(data) ? data : [])
-        setError(null)
+        setFetchError(null)
       } catch {
         if (!cancelled) {
-          setError('Unable to reach server.')
+          setFetchError('Unable to reach server.')
           setTickets([])
         }
       } finally {
@@ -75,13 +164,27 @@ export default function TicketsPage() {
     return () => { cancelled = true }
   }, [])
 
-  const priceByTicketId = useMemo(() => {
-    const m = new Map()
-    for (const t of tickets) {
-      m.set(t.ticket_id, t.price != null ? Number(t.price) : 0)
-    }
-    return m
+  const displayTickets = useMemo(() => {
+    const api = tickets.filter((t) => !isExcludedApiTicket(t))
+    const seen = new Set(api.map((t) => String(t.ticket_id)))
+    const fallback = FALLBACK_TICKETS.filter((f) => !seen.has(String(f.ticket_id)))
+    return [...fallback, ...api]
   }, [tickets])
+
+  const ticketById = useMemo(() => {
+    const m = new Map()
+    for (const t of displayTickets) m.set(String(t.ticket_id), t)
+    return m
+  }, [displayTickets])
+
+  const cartLines = useMemo(
+    () => buildCartLines(quantities, ticketById),
+    [quantities, ticketById],
+  )
+
+  const cartTotal = useMemo(() => cartTotalFromLines(cartLines), [cartLines])
+
+  const hasCartItems = cartLines.length > 0
 
   const cartLineCount = useMemo(() => {
     let n = 0
@@ -91,66 +194,135 @@ export default function TicketsPage() {
     return n
   }, [quantities])
 
-  const subtotal = useMemo(() => {
-    let s = 0
-    for (const [idStr, q] of Object.entries(quantities)) {
-      const id = Number(idStr)
-      const qty = Math.floor(Number(q))
-      if (qty <= 0) continue
-      const p = priceByTicketId.get(id) ?? 0
-      s += p * qty
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 5500)
+    return () => clearTimeout(t)
+  }, [toast])
+
+  useEffect(() => {
+    if (!hasCartItems) setCartPanelOpen(false)
+  }, [hasCartItems])
+
+  useEffect(() => {
+    if (cartPanelOpen && hasCartItems && cartSectionRef.current) {
+      cartSectionRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
     }
-    return Math.round(s * 100) / 100
-  }, [quantities, priceByTicketId])
+  }, [cartPanelOpen, hasCartItems])
 
-  const qtyFor = (ticketId) => quantities[ticketId] ?? 0
+  const cartQtyFor = (ticketId) => {
+    const k = String(ticketId)
+    return quantities[k] ?? quantities[ticketId] ?? 0
+  }
 
-  function setQty(ticketId, next) {
+  const draftQtyFor = (ticketId) => {
+    const k = String(ticketId)
+    return draftQuantities[k] ?? draftQuantities[ticketId] ?? 0
+  }
+
+  const persistCart = useCallback(
+    (next) => {
+      if (customerId != null) saveTicketCart(customerId, next)
+    },
+    [customerId],
+  )
+
+  function setDraftQty(ticketId, next) {
     if (customerId == null) return
+    const key = String(ticketId)
     const n = Math.max(0, Math.min(MAX_QTY, Math.floor(Number(next))))
+    setDraftQuantities((prev) => {
+      const merged = { ...prev }
+      if (n <= 0) delete merged[key]
+      else merged[key] = n
+      return merged
+    })
+  }
+
+  function commitDraftToCart(ticketId) {
+    if (customerId == null) return
+    const key = String(ticketId)
+    const draft = draftQtyFor(ticketId)
+    if (draft <= 0) return
     setQuantities((prev) => {
-      const merged = { ...prev, [ticketId]: n }
-      saveTicketCart(customerId, merged)
+      const cur = prev[key] ?? prev[ticketId] ?? 0
+      const nextQty = Math.min(MAX_QTY, cur + draft)
+      const merged = { ...prev, [key]: nextQty }
+      persistCart(merged)
+      return merged
+    })
+    setDraftQuantities((prev) => {
+      const merged = { ...prev }
+      delete merged[key]
+      return merged
+    })
+    setCartPanelOpen(true)
+  }
+
+  function removeLine(ticketId) {
+    if (customerId == null) return
+    const key = String(ticketId)
+    setQuantities((prev) => {
+      const merged = { ...prev }
+      delete merged[key]
+      persistCart(merged)
       return merged
     })
   }
 
   async function handleCheckout() {
-    if (customerId == null || cartLineCount === 0) return
-    setCheckoutError(null)
-    setCheckoutSuccess(false)
-    setCheckoutBusy(true)
-    try {
-      const items = Object.entries(quantities)
-        .map(([ticket_type_id, quantity]) => ({
-          ticket_type_id: Number(ticket_type_id),
-          quantity: Math.floor(Number(quantity)),
-        }))
-        .filter((x) => x.quantity > 0)
-      if (items.length === 0) {
-        setCheckoutBusy(false)
+    const lines = buildCartLines(quantities, ticketById)
+    const total = cartTotalFromLines(lines)
+    const items = purchaseItemsFromQuantities(quantities)
+
+    if (items.length > 0) {
+      if (customerId == null) {
+        setToast({ kind: 'error', message: 'Sign in as a customer to purchase these tickets online.' })
         return
       }
-      const res = await fetch(apiUrl('/api/purchase/tickets'), {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ items }),
-      })
-      const data = await res.json().catch(() => ({}))
-      if (!res.ok) {
-        setCheckoutError(data.error || 'Checkout failed.')
+      setCheckoutBusy(true)
+      try {
+        const res = await fetch(apiUrl('/api/purchase/tickets'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ items }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) {
+          setToast({ kind: 'error', message: data.error || 'Checkout failed.' })
+          return
+        }
+        setQuantities((prev) => {
+          const next = stripNumericQuantities(prev)
+          persistCart(next)
+          return next
+        })
+        setToast({
+          kind: 'success',
+          message: 'Purchase complete. View your tickets in Account settings.',
+          linkSettings: true,
+        })
+      } catch {
+        setToast({ kind: 'error', message: 'Unable to reach server.' })
+      } finally {
         setCheckoutBusy(false)
-        return
       }
-      setQuantities({})
-      saveTicketCart(customerId, {})
-      setCheckoutSuccess(true)
-    } catch {
-      setCheckoutError('Unable to reach server.')
-    } finally {
-      setCheckoutBusy(false)
+      return
     }
+
+    // Static-only cart: planning confirmation (no API tickets)
+    setQuantities((prev) => {
+      persistCart({})
+      return {}
+    })
+    setToast({
+      kind: 'success',
+      message:
+        total != null
+          ? `Order recorded (${lines.length} line${lines.length === 1 ? '' : 's'}, ${formatPriceUsd(total)}). Default admission options can be completed at the gate.`
+          : 'Order recorded. Default admission options can be completed at the gate.',
+    })
   }
 
   if (loading) {
@@ -162,66 +334,52 @@ export default function TicketsPage() {
     )
   }
 
-  if (error) {
-    return (
-      <div className="max-w-6xl mx-auto px-4 py-12">
-        <div className="bg-card border border-border rounded-lg p-6 text-center">
-          <p className="text-muted-foreground mb-4">{error}</p>
-          <Link to="/" className="text-sm font-medium text-primary hover:underline">Back to home</Link>
-        </div>
-      </div>
-    )
-  }
-
   return (
     <div className="max-w-6xl mx-auto px-4 py-8">
       <h1 className="font-heading text-3xl font-bold text-foreground mb-2">Tickets</h1>
-      <p className="text-muted-foreground mb-4">
+      <p className="text-muted-foreground mb-8">
         Choose the admission option that fits your visit. Click a ticket to learn more.
       </p>
+
+      {fetchError && (
+        <div className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950" role="alert">
+          {fetchError}
+          <span className="text-muted-foreground"> — Showing default admission options below.</span>
+        </div>
+      )}
 
       {customerId == null && (
         <div className="mb-6 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-foreground">
           <span className="text-muted-foreground">Sign in as a customer to </span>
-          <span className="font-medium">hold tickets in your cart</span>
-          <span className="text-muted-foreground"> and check out. </span>
+          <span className="font-medium">save your cart</span>
+          <span className="text-muted-foreground"> and purchase database-listed tickets online. </span>
           <Link to="/signin" className="font-semibold text-primary hover:underline">
             Sign in
           </Link>
         </div>
       )}
 
-      {checkoutSuccess && (
-        <div
-          className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
-          role="status"
-        >
-          Purchase complete. View your tickets in{' '}
-          <Link to="/settings" className="font-semibold underline">
-            Account settings
-          </Link>
-          .
-        </div>
-      )}
-
-      {checkoutError && (
-        <p className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 text-sm" role="alert">
-          {checkoutError}
-        </p>
-      )}
-
-      {tickets.length === 0 ? (
+      {displayTickets.length === 0 ? (
         <div className="bg-card border border-border rounded-lg p-8 text-center text-muted-foreground">
           No tickets are listed yet. Check back soon.
         </div>
       ) : (
         <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {tickets.map((t) => {
-            const q = qtyFor(t.ticket_id)
-            const canEdit = customerId != null
+          {displayTickets.map((t) => {
+            const inCart = cartQtyFor(t.ticket_id)
+            const draft = draftQtyFor(t.ticket_id)
+
             return (
-              <li key={t.ticket_id}>
-                <div className="flex h-full flex-col bg-card border border-border rounded-lg hover:border-primary/50 hover:shadow-md transition-all group">
+              <li key={String(t.ticket_id)}>
+                <div className="flex h-full flex-col bg-card border border-border rounded-lg hover:border-primary/50 hover:shadow-md transition-all group relative">
+                  {inCart > 0 && (
+                    <span
+                      className="absolute right-3 top-3 z-10 inline-flex min-w-[1.5rem] h-6 items-center justify-center rounded-full bg-primary px-1.5 text-xs font-semibold text-primary-foreground tabular-nums shadow-sm"
+                      aria-label={`${inCart} in cart`}
+                    >
+                      {inCart}
+                    </span>
+                  )}
                   <Link
                     to={`/tickets/${t.ticket_id}`}
                     className="block flex-1 p-5 pb-4"
@@ -250,46 +408,56 @@ export default function TicketsPage() {
                       </div>
                     </div>
                   </Link>
-                  <div className="flex items-center justify-between gap-3 border-t border-border px-5 py-3">
-                    <span className="text-xs font-medium text-muted-foreground">Quantity</span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-border bg-background text-foreground hover:bg-muted disabled:opacity-40"
-                        onClick={() => setQty(t.ticket_id, q - 1)}
-                        disabled={!canEdit || q <= 0}
-                        aria-label="Decrease quantity"
-                      >
-                        <Minus className="w-4 h-4" />
-                      </button>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        pattern="[0-9]*"
-                        className="h-8 w-10 rounded-sm border border-border bg-background text-center text-sm tabular-nums text-foreground disabled:opacity-50"
-                        value={q}
-                        readOnly={!canEdit}
-                        onChange={(e) => {
-                          if (!canEdit) return
-                          const v = e.target.value.replace(/\D/g, '')
-                          if (v === '') {
-                            setQty(t.ticket_id, 0)
-                            return
-                          }
-                          setQty(t.ticket_id, Number(v))
-                        }}
-                        aria-label={`Quantity for ${t.age_group}`}
-                      />
-                      <button
-                        type="button"
-                        className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-border bg-background text-foreground hover:bg-muted disabled:opacity-40"
-                        onClick={() => setQty(t.ticket_id, q + 1)}
-                        disabled={!canEdit || q >= MAX_QTY}
-                        aria-label="Increase quantity"
-                      >
-                        <Plus className="w-4 h-4" />
-                      </button>
+                  <div className="flex flex-col gap-3 border-t border-border px-5 py-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="text-xs font-medium text-muted-foreground">Quantity</span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-border bg-background text-foreground hover:bg-muted disabled:opacity-40"
+                          onClick={() => setDraftQty(t.ticket_id, draft - 1)}
+                          disabled={!canCart || draft <= 0}
+                          aria-label="Decrease quantity"
+                        >
+                          <Minus className="w-4 h-4" />
+                        </button>
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          pattern="[0-9]*"
+                          className="h-8 w-10 rounded-sm border border-border bg-background text-center text-sm tabular-nums text-foreground disabled:opacity-50"
+                          value={draft}
+                          readOnly={!canCart}
+                          onChange={(e) => {
+                            if (!canCart) return
+                            const v = e.target.value.replace(/\D/g, '')
+                            if (v === '') {
+                              setDraftQty(t.ticket_id, 0)
+                              return
+                            }
+                            setDraftQty(t.ticket_id, Number(v))
+                          }}
+                          aria-label={`Quantity to add for ${t.age_group}`}
+                        />
+                        <button
+                          type="button"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-sm border border-border bg-background text-foreground hover:bg-muted disabled:opacity-40"
+                          onClick={() => setDraftQty(t.ticket_id, draft + 1)}
+                          disabled={!canCart || draft >= MAX_QTY}
+                          aria-label="Increase quantity"
+                        >
+                          <Plus className="w-4 h-4" />
+                        </button>
+                      </div>
                     </div>
+                    <button
+                      type="button"
+                      className="w-full inline-flex h-9 items-center justify-center rounded-sm border border-border bg-background text-sm font-medium text-foreground hover:bg-muted disabled:opacity-40"
+                      onClick={() => commitDraftToCart(t.ticket_id)}
+                      disabled={!canCart || draft <= 0}
+                    >
+                      Add to Cart
+                    </button>
                   </div>
                 </div>
               </li>
@@ -298,23 +466,63 @@ export default function TicketsPage() {
         </ul>
       )}
 
-      {customerId != null && cartLineCount > 0 && (
-        <div className="mt-8 flex flex-col gap-4 rounded-lg border border-border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-sm text-muted-foreground">Cart</p>
-            <p className="font-heading text-lg font-semibold text-foreground">
-              {cartLineCount} ticket{cartLineCount === 1 ? '' : 's'} · {formatPriceUsd(subtotal)}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={handleCheckout}
-            disabled={checkoutBusy}
-            className="font-heading text-sm font-semibold tracking-wider px-6 py-3 rounded-sm bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50"
-          >
-            {checkoutBusy ? 'Processing…' : 'Check out'}
-          </button>
-        </div>
+      {hasCartItems && (
+        <section
+          ref={cartSectionRef}
+          id="ticket-cart"
+          className="mt-10 bg-card border border-border rounded-lg p-5 sm:p-6 scroll-mt-6"
+          aria-labelledby="cart-summary-heading"
+        >
+          <h2 id="cart-summary-heading" className="font-heading text-lg font-semibold text-foreground mb-4">
+            Cart
+          </h2>
+
+          {hasCartItems && (
+            <>
+              <ul className="divide-y divide-border">
+                {cartLines.map((line) => (
+                  <li key={String(line.ticketId)} className="flex flex-col gap-3 py-4 first:pt-0 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="min-w-0">
+                      <p className="font-medium text-foreground">{line.name}</p>
+                      <p className="text-sm text-muted-foreground tabular-nums">
+                        Qty {line.quantity} × {line.unitPrice != null ? formatPriceUsd(line.unitPrice) : formatPriceUsd(null)}
+                        {line.subtotal != null && (
+                          <span className="text-foreground"> · Subtotal {formatPriceUsd(line.subtotal)}</span>
+                        )}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      className="inline-flex h-9 shrink-0 items-center justify-center rounded-sm border border-border bg-background px-3 text-sm font-medium text-foreground hover:bg-muted self-start sm:self-center"
+                      onClick={() => removeLine(line.ticketId)}
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              <div className="mt-4 flex flex-col gap-4 border-t border-border pt-4">
+                <p className="text-base font-semibold text-foreground tabular-nums">
+                  Total: {cartTotal != null ? formatPriceUsd(cartTotal) : '—'}
+                </p>
+                <p className="text-sm text-muted-foreground">
+                  {cartLineCount} ticket{cartLineCount === 1 ? '' : 's'} in cart
+                  {customerId != null && purchaseItemsFromQuantities(quantities).length > 0 && (
+                    <span> — database tickets are issued when you check out.</span>
+                  )}
+                </p>
+                <button
+                  type="button"
+                  className="inline-flex h-9 w-full sm:w-auto items-center justify-center rounded-sm border border-primary bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"
+                  onClick={handleCheckout}
+                  disabled={checkoutBusy}
+                >
+                  {checkoutBusy ? 'Processing…' : 'Checkout'}
+                </button>
+              </div>
+            </>
+          )}
+        </section>
       )}
 
       <div className="mt-8">
@@ -322,6 +530,30 @@ export default function TicketsPage() {
           Back to home
         </Link>
       </div>
+
+      {toast && (
+        <div
+          className={`fixed bottom-6 left-1/2 z-[100] w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-lg border px-4 py-3 text-sm shadow-lg animate-fade-in ${
+            toast.kind === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              : 'border-red-200 bg-red-50 text-red-950'
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          {toast.kind === 'success' && toast.linkSettings ? (
+            <p>
+              Purchase complete. View your tickets in{' '}
+              <Link to="/settings" className="font-semibold underline text-emerald-900">
+                Account settings
+              </Link>
+              .
+            </p>
+          ) : (
+            <p>{toast.message}</p>
+          )}
+        </div>
+      )}
     </div>
   )
 }

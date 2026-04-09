@@ -1,4 +1,4 @@
-/** @typedef {Record<number, number>} TicketCartMap ticket_type_id -> quantity */
+/** @typedef {Record<string, number>} TicketCartMap ticket_type_id or static-* id -> quantity */
 
 export const USER_STORAGE_KEY = 'zootopia_user'
 export const AUTH_CHANGED_EVENT = 'zootopia-auth-changed'
@@ -32,9 +32,14 @@ export function loadTicketCart(customerId) {
     /** @type {TicketCartMap} */
     const out = {}
     for (const [k, v] of Object.entries(o)) {
-      const id = Number(k)
       const q = Math.floor(Number(v))
-      if (Number.isFinite(id) && id > 0 && q >= 1 && q <= 99) out[id] = q
+      if (q < 1 || q > 99) continue
+      if (typeof k === 'string' && k.startsWith('static-')) {
+        out[k] = q
+        continue
+      }
+      const id = Number(k)
+      if (Number.isFinite(id) && id > 0) out[id] = q
     }
     return out
   } catch {
