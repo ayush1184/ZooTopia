@@ -174,9 +174,6 @@ export default function EnclosureDetailPage() {
                           </span>
                         ) : null}
                       </div>
-                      <div className="mt-2 text-xs text-foreground/80">
-                        {a.health_status ?? '—'}
-                      </div>
                     </div>
                   </div>
                 </Link>
