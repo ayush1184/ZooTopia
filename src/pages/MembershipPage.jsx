@@ -1,18 +1,9 @@
-import { useMemo, useState, useEffect } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useMemo, useState, useEffect, useRef } from 'react'
+import { Link } from 'react-router-dom'
 import { Check, Crown, Sparkles, Shield, Ticket } from 'lucide-react'
 import { apiUrl } from '../apiBase'
-
-const USER_STORAGE_KEY = 'zootopia_user'
-
-function getStoredUser() {
-  try {
-    const raw = localStorage.getItem(USER_STORAGE_KEY)
-    return raw ? JSON.parse(raw) : null
-  } catch {
-    return null
-  }
-}
+import { useStoredUser } from '../hooks/useStoredUser'
+import { MEMBERSHIP_CHANGED_EVENT } from '../ticketCart'
 
 /** Split DB `benefits` text into bullet lines (newlines, then semicolons, else one item). */
 function parseBenefits(text) {
@@ -30,6 +21,16 @@ function formatPriceUsd(value) {
   const n = Number(value)
   if (Number.isNaN(n)) return '—'
   return n.toLocaleString(undefined, { style: 'currency', currency: 'USD', maximumFractionDigits: 2 })
+}
+
+/** Aligns with server tier names (Silver < Gold < Platinum). */
+function membershipRank(name) {
+  if (!name) return 0
+  const s = String(name).toLowerCase()
+  if (s.includes('platinum')) return 3
+  if (s.includes('gold')) return 2
+  if (s.includes('silver')) return 1
+  return 0
 }
 
 const VISUAL_THEMES = [
@@ -71,10 +72,12 @@ function enrichRow(row, index) {
     includes.length > 0
       ? includes.slice(0, 2).join(' · ')
       : 'Member benefits from our catalog.'
+  const catalogPrice = row.price != null ? Number(row.price) : 0
   return {
     id,
     membership_type_id: row.membership_type_id,
     name: row.name,
+    catalogPrice,
     priceLabel: formatPriceUsd(row.price),
     durationMonths: row.duration_months,
     description: row.benefits != null && String(row.benefits).trim() !== '' ? String(row.benefits).trim() : summary,
@@ -100,42 +103,106 @@ function PawPrint({ className = '' }) {
 }
 
 export default function MembershipPage() {
-  const navigate = useNavigate()
   const [plans, setPlans] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [selectedPlan, setSelectedPlan] = useState(null)
-  const [user, setUser] = useState(() => getStoredUser())
+  const user = useStoredUser()
   const [purchaseBusy, setPurchaseBusy] = useState(false)
   const [purchaseError, setPurchaseError] = useState(null)
+  const [currentCatalogPrice, setCurrentCatalogPrice] = useState(null)
+  const [currentTierName, setCurrentTierName] = useState(null)
+  const [refreshNonce, setRefreshNonce] = useState(0)
+  const quietRefreshRef = useRef(false)
+  /** Bottom toast after a successful purchase */
+  const [toast, setToast] = useState(null)
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 5500)
+    return () => clearTimeout(t)
+  }, [toast])
 
   useEffect(() => {
     let cancelled = false
     async function load() {
+      const quiet = quietRefreshRef.current
+      quietRefreshRef.current = false
+      if (!quiet) setLoading(true)
       try {
-        const res = await fetch('/api/membership-types', { credentials: 'include' })
+        const [res, memRes] = await Promise.all([
+          fetch('/api/membership-types', { credentials: 'include' }),
+          user?.customer_id != null
+            ? fetch('/api/membership', { credentials: 'include' })
+            : Promise.resolve(null),
+        ])
         if (cancelled) return
         if (!res.ok) {
           const data = await res.json().catch(() => ({}))
           setError(data.error || 'Failed to load membership options')
           setPlans([])
+          setCurrentCatalogPrice(null)
+          setCurrentTierName(null)
           return
         }
         const data = await res.json()
         const rows = Array.isArray(data) ? data : []
         const enriched = rows.map((row, i) => enrichRow(row, i))
+
+        let catalog = null
+        let tierName = null
+        if (memRes && memRes.ok) {
+          const memData = await memRes.json().catch(() => [])
+          const list = Array.isArray(memData) ? memData : []
+          const latest = list[0]
+          if (latest?.membership_tier) {
+            tierName = String(latest.membership_tier)
+            const match = enriched.find((p) => p.name === tierName)
+            if (match != null && Number.isFinite(match.catalogPrice)) {
+              catalog = match.catalogPrice
+            } else {
+              const cr = membershipRank(latest.membership_tier)
+              const ranked = enriched.filter((p) => {
+                const r = membershipRank(p.name)
+                return r > 0 && r <= cr
+              })
+              if (ranked.length > 0) {
+                catalog = Math.max(...ranked.map((p) => p.catalogPrice))
+              } else if (latest.price != null) {
+                catalog = Number(latest.price)
+              }
+            }
+          }
+        }
+
         setPlans(enriched)
+        setCurrentCatalogPrice(catalog)
+        setCurrentTierName(tierName)
         setError(null)
         if (enriched.length > 0) {
           setSelectedPlan((prev) => {
-            if (prev != null && enriched.some((p) => p.id === prev)) return prev
-            return enriched[Math.min(1, enriched.length - 1)].id
+            const firstUpgrade = enriched.find(
+              (p) => catalog == null || p.catalogPrice > catalog,
+            )
+            const pick = firstUpgrade ?? enriched[enriched.length - 1]
+            if (prev != null) {
+              const prevPlan = enriched.find((p) => p.id === prev)
+              if (
+                prevPlan &&
+                (catalog == null || prevPlan.catalogPrice > catalog)
+              ) {
+                return prev
+              }
+            }
+            return pick.id
           })
         }
       } catch {
         if (!cancelled) {
           setError('Unable to reach server.')
           setPlans([])
+          setCurrentCatalogPrice(null)
+          setCurrentTierName(null)
         }
       } finally {
         if (!cancelled) setLoading(false)
@@ -145,23 +212,28 @@ export default function MembershipPage() {
     return () => {
       cancelled = true
     }
-  }, [])
-
-  useEffect(() => {
-    function onStorage(e) {
-      if (e.key === USER_STORAGE_KEY || e.key === null) setUser(getStoredUser())
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
-  }, [])
+  }, [user?.customer_id, refreshNonce])
 
   const activePlan = useMemo(() => {
     if (plans.length === 0) return null
     return plans.find((plan) => plan.id === selectedPlan) || plans[0]
   }, [plans, selectedPlan])
 
+  const activePlanLocked = useMemo(() => {
+    if (!activePlan || currentCatalogPrice == null) return false
+    return activePlan.catalogPrice <= currentCatalogPrice
+  }, [activePlan, currentCatalogPrice])
+
+  const dueTodayAmount = useMemo(() => {
+    if (!activePlan) return null
+    if (currentCatalogPrice == null) return activePlan.catalogPrice
+    if (activePlan.catalogPrice <= currentCatalogPrice) return null
+    return activePlan.catalogPrice - currentCatalogPrice
+  }, [activePlan, currentCatalogPrice])
+
   async function handlePurchaseMembership() {
     if (!activePlan?.membership_type_id) return
+    const purchasedName = activePlan.name
     setPurchaseError(null)
     setPurchaseBusy(true)
     try {
@@ -176,7 +248,20 @@ export default function MembershipPage() {
         setPurchaseError(data.error || 'Purchase failed.')
         return
       }
-      navigate('/settings')
+      const charged =
+        data.amount_charged != null && Number.isFinite(Number(data.amount_charged))
+          ? Number(data.amount_charged)
+          : null
+      setToast({
+        kind: 'success',
+        message:
+          charged != null
+            ? `Membership complete. You are now enrolled in ${purchasedName}. Charged ${formatPriceUsd(charged)}.`
+            : `Membership complete. You are now enrolled in ${purchasedName}.`,
+      })
+      window.dispatchEvent(new Event(MEMBERSHIP_CHANGED_EVENT))
+      quietRefreshRef.current = true
+      setRefreshNonce((n) => n + 1)
     } catch {
       setPurchaseError('Unable to reach server.')
     } finally {
@@ -267,16 +352,23 @@ export default function MembershipPage() {
               {plans.map((plan) => {
                 const Icon = plan.icon
                 const isActive = selectedPlan === plan.id
+                const isLocked =
+                  currentCatalogPrice != null && plan.catalogPrice <= currentCatalogPrice
 
                 return (
                   <button
                     key={plan.id}
                     type="button"
-                    onClick={() => setSelectedPlan(plan.id)}
+                    disabled={isLocked}
+                    onClick={() => {
+                      if (!isLocked) setSelectedPlan(plan.id)
+                    }}
                     className={`group text-left rounded-2xl border overflow-hidden transition-all shadow-sm ${
-                      isActive
-                        ? 'border-primary ring-2 ring-primary/20 bg-card'
-                        : 'border-border bg-card hover:border-primary/40 hover:shadow-md'
+                      isLocked
+                        ? 'opacity-60 cursor-not-allowed border-border bg-muted/30'
+                        : isActive
+                          ? 'border-primary ring-2 ring-primary/20 bg-card'
+                          : 'border-border bg-card hover:border-primary/40 hover:shadow-md'
                     }`}
                   >
                     <div className="relative h-52 w-full overflow-hidden rounded-t-2xl">
@@ -307,8 +399,13 @@ export default function MembershipPage() {
                       <h3 className="font-heading text-2xl font-bold mb-2">{plan.name}</h3>
                       <p className="text-muted-foreground leading-relaxed mb-5 line-clamp-3">{plan.description}</p>
 
-                      <div className="flex items-end gap-3 mb-5">
+                      <div className="flex flex-wrap items-end gap-3 mb-5">
                         <span className="text-3xl font-bold text-foreground">{plan.priceLabel}</span>
+                        {isLocked && (
+                          <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                            {plan.name === currentTierName ? 'Your plan' : 'Lower tier'}
+                          </span>
+                        )}
                       </div>
 
                       <div className="space-y-2">
@@ -360,11 +457,42 @@ export default function MembershipPage() {
 
                 <p className="text-muted-foreground leading-relaxed mb-6">{activePlan.description}</p>
 
+                {currentCatalogPrice != null && currentTierName && (
+                  <p className="text-sm text-muted-foreground mb-4">
+                    Your membership: <span className="font-medium text-foreground">{currentTierName}</span>
+                  </p>
+                )}
+
                 <div className="rounded-2xl bg-muted/50 border border-border p-5 mb-6">
-                  <p className="text-sm text-muted-foreground mb-2">Current package price</p>
-                  <div className="flex items-end gap-3">
-                    <span className="text-4xl font-bold">{activePlan.priceLabel}</span>
+                  <p className="text-sm text-muted-foreground mb-2">
+                    {currentCatalogPrice != null && !activePlanLocked
+                      ? 'Due today (upgrade difference)'
+                      : 'Current package price'}
+                  </p>
+                  <div className="flex flex-wrap items-end gap-3">
+                    {activePlanLocked ? (
+                      <span className="text-2xl font-bold text-muted-foreground">—</span>
+                    ) : (
+                      <>
+                        <span className="text-4xl font-bold">
+                          {formatPriceUsd(
+                            dueTodayAmount != null ? dueTodayAmount : activePlan.catalogPrice,
+                          )}
+                        </span>
+                        {currentCatalogPrice != null && dueTodayAmount != null && dueTodayAmount > 0 && (
+                          <span className="text-sm text-muted-foreground line-through pb-1">
+                            {activePlan.priceLabel} full
+                          </span>
+                        )}
+                      </>
+                    )}
                   </div>
+                  {currentCatalogPrice != null && !activePlanLocked && dueTodayAmount != null && (
+                    <p className="text-xs text-muted-foreground mt-2">
+                      Full price for this tier is {activePlan.priceLabel}; you pay only the difference from your
+                      current tier.
+                    </p>
+                  )}
                 </div>
 
                 <div className="mb-6">
@@ -399,10 +527,16 @@ export default function MembershipPage() {
                   <button
                     type="button"
                     onClick={handlePurchaseMembership}
-                    disabled={purchaseBusy}
+                    disabled={purchaseBusy || activePlanLocked}
                     className="block w-full text-center font-heading text-sm font-semibold tracking-wider px-5 py-3 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:opacity-50"
                   >
-                    {purchaseBusy ? 'Processing…' : `Purchase ${activePlan.name}`}
+                    {purchaseBusy
+                      ? 'Processing…'
+                      : activePlanLocked
+                        ? 'Already at or above this tier'
+                        : currentCatalogPrice != null
+                          ? `Upgrade — ${formatPriceUsd(dueTodayAmount ?? activePlan.catalogPrice)}`
+                          : `Purchase ${activePlan.name}`}
                   </button>
                 ) : (
                   <Link
@@ -452,6 +586,20 @@ export default function MembershipPage() {
           </div>
         </div>
       </section>
+
+      {toast && (
+        <div
+          className={`fixed bottom-6 left-1/2 z-[100] w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-lg border px-4 py-3 text-sm shadow-lg animate-fade-in ${
+            toast.kind === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              : 'border-red-200 bg-red-50 text-red-950'
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <p>{toast.message}</p>
+        </div>
+      )}
     </div>
   )
 }

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BarChart3, Download, X } from 'lucide-react'
 import { apiUrl } from '../apiBase'
+import { useStoredUser } from '../hooks/useStoredUser'
 
 const api = (path, options = {}) =>
   fetch(apiUrl(path), { ...options, credentials: 'include' })
@@ -589,6 +590,7 @@ function RowDetailsModal({ open, onClose, title, row, columns, columnTypes, repo
 // ─── Main page ────────────────────────────────────────────────────────────────
 
 export default function AdminReportsPage() {
+  const storedUser = useStoredUser()
   const [profile, setProfile] = useState(null)
   const [authError, setAuthError] = useState(false)
   const [authLoading, setAuthLoading] = useState(true)
@@ -640,7 +642,7 @@ export default function AdminReportsPage() {
       .catch(() => { if (!cancelled) setAuthError(true) })
       .finally(() => { if (!cancelled) setAuthLoading(false) })
     return () => { cancelled = true }
-  }, [])
+  }, [storedUser])
 
   useEffect(() => {
     if (!profile) return

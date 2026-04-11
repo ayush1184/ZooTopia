@@ -23,6 +23,7 @@ import TicketsPage from './pages/TicketsPage'
 import TicketDetailPage from './pages/TicketDetailPage'
 import MembershipPage from './pages/MembershipPage'
 import SupportPage from './pages/SupportPage'
+import MapPage from './pages/MapPage'
 
 function App() {
   const homeElement = (
@@ -43,6 +44,7 @@ function App() {
           <Route path="/signin" element={homeElement} />
           <Route path="/signup" element={homeElement} />
           <Route path="/visit" element={<VisitPage />} />
+          <Route path="/maps" element={<MapPage />} />
           <Route path="/support" element={<SupportPage />} />
           <Route path="/donate" element={<Navigate to="/support" replace />} />
           <Route path="/contact" element={<Navigate to="/visit#contact" replace />} />

@@ -3,6 +3,12 @@ import http from 'http';
 import crypto from 'crypto';
 import mysql from 'mysql2/promise';
 import bcrypt from 'bcrypt';
+import {
+  normalizeMembershipTier,
+  membershipTierRank,
+  discountRatesForTier,
+  applyDiscountFraction,
+} from './membershipDiscounts.js';
 
 const port = Number(process.env.API_PORT) || 3001;
 const SESSION_COOKIE_NAME = 'sid';
@@ -359,6 +365,11 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/membership' && req.method === 'GET') {
     const response = await listCustomerMembership(req);
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/membership-discounts' && req.method === 'GET') {
+    const response = await getMembershipDiscounts(req);
     jsonResponse(req, res, response.data, response.status);
     return;
   }
@@ -1121,9 +1132,15 @@ async function createTransaction(req) {
     }
 
     const priceMap = new Map(products.map((p) => [p.product_id, Number(p.product_price)]));
+    const tier = await fetchCustomerMembershipTier(conn, session.customer_id);
+    const rates = discountRatesForTier(tier);
+    const discountFraction = venue_type === 'gift_shop' ? rates.gift_shop : rates.food_stand;
+
     let total = 0;
     for (const item of items) {
-      total += priceMap.get(item.product_id) * item.quantity;
+      const base = priceMap.get(item.product_id);
+      const unit = applyDiscountFraction(base, discountFraction);
+      total += unit * item.quantity;
     }
     total = Math.round(total * 100) / 100;
 
@@ -1139,9 +1156,11 @@ async function createTransaction(req) {
     const transaction_id = txResult.insertId;
 
     for (const item of items) {
+      const base = priceMap.get(item.product_id);
+      const unit = applyDiscountFraction(base, discountFraction);
       await conn.execute(
         'INSERT INTO TransactionItem (transaction_id, product_id, quantity, product_price) VALUES (?, ?, ?, ?)',
-        [transaction_id, item.product_id, item.quantity, priceMap.get(item.product_id)],
+        [transaction_id, item.product_id, item.quantity, unit],
       );
     }
 
@@ -1153,6 +1172,44 @@ async function createTransaction(req) {
     return { data: { error: 'Failed to create transaction' }, status: 500 };
   } finally {
     conn?.release();
+  }
+}
+
+async function fetchCustomerMembershipTier(conn, customerId) {
+  const [rows] = await conn.execute(
+    `SELECT membership_tier FROM CustomerMembership WHERE customer_id = ? ORDER BY start_date DESC, membership_id DESC LIMIT 1`,
+    [customerId],
+  );
+  if (!rows.length) return null;
+  return normalizeMembershipTier(rows[0].membership_tier);
+}
+
+async function getMembershipDiscounts(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const tier = await fetchCustomerMembershipTier(conn, session.customer_id);
+    const rates = discountRatesForTier(tier);
+    return {
+      data: {
+        tier,
+        discounts: {
+          tickets: rates.tickets,
+          gift_shop: rates.gift_shop,
+          food_stand: rates.food_stand,
+        },
+      },
+      status: 200,
+    };
+  } catch (err) {
+    console.error('getMembershipDiscounts:', err);
+    return { data: { error: 'Failed to load membership discounts' }, status: 500 };
+  } finally {
+    conn.release();
   }
 }
 
@@ -1168,7 +1225,7 @@ async function listCustomerMembership(req) {
       `SELECT membership_id, age, price, membership_tier, start_date, benefits
        FROM CustomerMembership
        WHERE customer_id = ?
-       ORDER BY start_date DESC`,
+       ORDER BY start_date DESC, membership_id DESC`,
       [session.customer_id],
     );
 
@@ -1258,9 +1315,14 @@ async function purchaseTickets(req) {
       return { data: { error: 'One or more ticket types not found' }, status: 404 };
     }
 
+    const tier = await fetchCustomerMembershipTier(conn, session.customer_id);
+    const ticketDiscount = discountRatesForTier(tier).tickets;
+
     let inserted = 0;
     for (const { ticket_type_id, quantity } of normalized) {
       const t = byId.get(ticket_type_id);
+      const basePrice = t.price != null ? Number(t.price) : 0;
+      const paidPrice = applyDiscountFraction(basePrice, ticketDiscount);
       for (let i = 0; i < quantity; i++) {
         await conn.execute(
           `INSERT INTO Ticket (customer_id, age, price, valid_days, description)
@@ -1268,7 +1330,7 @@ async function purchaseTickets(req) {
           [
             session.customer_id,
             t.name,
-            t.price != null ? Number(t.price) : 0,
+            paidPrice,
             t.valid_days != null ? Number(t.valid_days) : 0,
             t.description ?? null,
           ],
@@ -1318,7 +1380,57 @@ async function purchaseMembership(req) {
     }
 
     const m = rows[0];
-    const priceInt = m.price != null ? Math.round(Number(m.price)) : 0;
+    const newCatalog = m.price != null ? Number(m.price) : 0;
+
+    const [currentRows] = await conn.execute(
+      `SELECT membership_tier, price
+       FROM CustomerMembership
+       WHERE customer_id = ?
+       ORDER BY start_date DESC, membership_id DESC
+       LIMIT 1`,
+      [session.customer_id],
+    );
+
+    let amountToCharge = newCatalog;
+    if (currentRows.length > 0) {
+      const cur = currentRows[0];
+      const [tierMatch] = await conn.execute(
+        `SELECT price FROM membership_type WHERE name = ? AND is_active = 1`,
+        [cur.membership_tier],
+      );
+      let currentCatalog;
+      if (tierMatch.length > 0 && tierMatch[0].price != null) {
+        currentCatalog = Number(tierMatch[0].price);
+      } else {
+        const cr = membershipTierRank(cur.membership_tier);
+        const [allTypes] = await conn.execute(
+          `SELECT name, price FROM membership_type WHERE is_active = 1`,
+        );
+        const ranked = (allTypes || []).filter((row) => {
+          const r = membershipTierRank(row.name);
+          return r > 0 && r <= cr;
+        });
+        if (ranked.length > 0) {
+          currentCatalog = Math.max(
+            ...ranked.map((row) => (row.price != null ? Number(row.price) : 0)),
+          );
+        } else {
+          currentCatalog = Number(cur.price);
+        }
+      }
+      if (newCatalog <= currentCatalog) {
+        return {
+          data: {
+            error:
+              'You already have this membership or a higher tier. You can only upgrade to a more expensive plan and pay the price difference.',
+          },
+          status: 400,
+        };
+      }
+      amountToCharge = newCatalog - currentCatalog;
+    }
+
+    const priceInt = Math.round(amountToCharge);
     const startStr = fmtDate(new Date());
 
     await conn.execute(
@@ -1334,7 +1446,7 @@ async function purchaseMembership(req) {
       ],
     );
 
-    return { data: { success: true }, status: 201 };
+    return { data: { success: true, amount_charged: priceInt }, status: 201 };
   } catch (err) {
     console.error('purchaseMembership:', err);
     return { data: { error: 'Failed to purchase membership' }, status: 500 };

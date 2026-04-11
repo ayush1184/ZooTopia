@@ -20,11 +20,11 @@ const navLinks = [
     label: 'Visit',
     href: '/visit',
     children: [
-      { label: 'Plan Your Visit', href: '/visit' },
-      { label: 'Tickets', href: '/tickets' },
-      { label: 'Membership', href: '/membership' },
+      { label: 'Maps', href: '/maps' }
     ],
   },
+  { label: 'Tickets', href: '/tickets' },
+  { label: 'Membership', href: '/membership' },
   {
     label: 'Animals',
     href: '/animals',

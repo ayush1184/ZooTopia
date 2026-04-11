@@ -2,12 +2,10 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { Link } from 'react-router-dom'
 import { Ticket, CalendarDays, Minus, Plus } from 'lucide-react'
 import { apiUrl } from '../apiBase'
-import {
-  AUTH_CHANGED_EVENT,
-  getStoredUser,
-  loadTicketCart,
-  saveTicketCart,
-} from '../ticketCart'
+import MemberPriceDisplay from '../components/MemberPriceDisplay'
+import { useMembershipDiscounts } from '../hooks/useMembershipDiscounts'
+import { useStoredUser } from '../hooks/useStoredUser'
+import { loadTicketCart, saveTicketCart } from '../ticketCart'
 
 const MAX_QTY = 99
 
@@ -54,7 +52,8 @@ function formatPriceUsd(value) {
   return n.toLocaleString(undefined, { style: 'currency', currency: 'USD' })
 }
 
-function buildCartLines(cart, ticketById) {
+function buildCartLines(cart, ticketById, ticketDiscountFraction = 0) {
+  const disc = Number(ticketDiscountFraction) || 0
   return Object.entries(cart)
     .filter(([, qty]) => qty > 0)
     .map(([ticketId, quantity]) => {
@@ -63,8 +62,10 @@ function buildCartLines(cart, ticketById) {
       const name = t?.age_group ?? `Ticket ${ticketId}`
       const priceNum = t != null && t.price != null && t.price !== '' ? Number(t.price) : NaN
       const unit = Number.isNaN(priceNum) ? null : priceNum
-      const subtotal = unit != null ? unit * quantity : null
-      return { ticketId: id, name, quantity, unitPrice: unit, subtotal }
+      const unitMember =
+        unit != null && disc > 0 ? Math.round(unit * (1 - disc) * 100) / 100 : unit
+      const subtotal = unitMember != null ? unitMember * quantity : null
+      return { ticketId: id, name, quantity, unitPrice: unit, unitMemberPrice: unitMember, subtotal }
     })
 }
 
@@ -106,7 +107,7 @@ export default function TicketsPage() {
   const [tickets, setTickets] = useState([])
   const [loading, setLoading] = useState(true)
   const [fetchError, setFetchError] = useState(null)
-  const [user, setUser] = useState(() => getStoredUser())
+  const user = useStoredUser()
   /** Cart: ticket_id -> quantity in checkout (persisted for customers) */
   const [quantities, setQuantities] = useState({})
   /** Draft counter only (+/−); committed to cart via “Add to Cart” */
@@ -120,14 +121,7 @@ export default function TicketsPage() {
 
   const customerId = user?.customer_id != null ? user.customer_id : null
   const canCart = customerId != null
-
-  useEffect(() => {
-    function onAuth() {
-      setUser(getStoredUser())
-    }
-    window.addEventListener(AUTH_CHANGED_EVENT, onAuth)
-    return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuth)
-  }, [])
+  const memberDiscounts = useMembershipDiscounts(canCart)
 
   useEffect(() => {
     if (customerId == null) {
@@ -178,11 +172,23 @@ export default function TicketsPage() {
   }, [displayTickets])
 
   const cartLines = useMemo(
-    () => buildCartLines(quantities, ticketById),
-    [quantities, ticketById],
+    () => buildCartLines(quantities, ticketById, memberDiscounts.tickets),
+    [quantities, ticketById, memberDiscounts.tickets],
   )
 
   const cartTotal = useMemo(() => cartTotalFromLines(cartLines), [cartLines])
+
+  const cartPreDiscountTotal = useMemo(() => {
+    let sum = 0
+    let hasUnknown = false
+    for (const line of cartLines) {
+      if (line.unitPrice == null) hasUnknown = true
+      else sum += line.unitPrice * line.quantity
+    }
+    if (cartLines.length === 0) return null
+    if (hasUnknown) return null
+    return Math.round(sum * 100) / 100
+  }, [cartLines])
 
   const hasCartItems = cartLines.length > 0
 
@@ -359,6 +365,18 @@ export default function TicketsPage() {
         </div>
       )}
 
+      {canCart && !memberDiscounts.loading && memberDiscounts.tier && memberDiscounts.tickets > 0 && (
+        <div
+          className="mb-6 rounded-lg border border-primary/25 bg-primary/5 px-4 py-3 text-sm text-foreground"
+          role="status"
+        >
+          <span className="font-medium capitalize">{memberDiscounts.tier}</span> membership:{' '}
+          <span className="text-muted-foreground">
+            {Math.round(memberDiscounts.tickets * 100)}% off ticket prices at checkout.
+          </span>
+        </div>
+      )}
+
       {displayTickets.length === 0 ? (
         <div className="bg-card border border-border rounded-lg p-8 text-center text-muted-foreground">
           No tickets are listed yet. Check back soon.
@@ -395,7 +413,13 @@ export default function TicketsPage() {
                         <h2 className="font-heading text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
                           {t.age_group}
                         </h2>
-                        <p className="text-sm text-muted-foreground">{formatPriceUsd(t.price)}</p>
+                        <p className="text-sm text-muted-foreground">
+                          <MemberPriceDisplay
+                            amount={t.price}
+                            discountFraction={memberDiscounts.tickets}
+                            format={formatPriceUsd}
+                          />
+                        </p>
                         <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
                           <CalendarDays className="w-3.5 h-3.5 shrink-0" />
                           <span>
@@ -485,7 +509,16 @@ export default function TicketsPage() {
                     <div className="min-w-0">
                       <p className="font-medium text-foreground">{line.name}</p>
                       <p className="text-sm text-muted-foreground tabular-nums">
-                        Qty {line.quantity} × {line.unitPrice != null ? formatPriceUsd(line.unitPrice) : formatPriceUsd(null)}
+                        Qty {line.quantity} ×{' '}
+                        {line.unitPrice != null ? (
+                          <MemberPriceDisplay
+                            amount={line.unitPrice}
+                            discountFraction={memberDiscounts.tickets}
+                            format={formatPriceUsd}
+                          />
+                        ) : (
+                          formatPriceUsd(null)
+                        )}
                         {line.subtotal != null && (
                           <span className="text-foreground"> · Subtotal {formatPriceUsd(line.subtotal)}</span>
                         )}
@@ -503,7 +536,22 @@ export default function TicketsPage() {
               </ul>
               <div className="mt-4 flex flex-col gap-4 border-t border-border pt-4">
                 <p className="text-base font-semibold text-foreground tabular-nums">
-                  Total: {cartTotal != null ? formatPriceUsd(cartTotal) : '—'}
+                  Total:{' '}
+                  {memberDiscounts.tickets > 0 &&
+                  cartPreDiscountTotal != null &&
+                  cartTotal != null &&
+                  cartPreDiscountTotal > cartTotal ? (
+                    <>
+                      <span className="line-through text-muted-foreground font-normal mr-2">
+                        {formatPriceUsd(cartPreDiscountTotal)}
+                      </span>
+                      <span className="text-primary">{formatPriceUsd(cartTotal)}</span>
+                    </>
+                  ) : cartTotal != null ? (
+                    formatPriceUsd(cartTotal)
+                  ) : (
+                    '—'
+                  )}
                 </p>
                 <p className="text-sm text-muted-foreground">
                   {cartLineCount} ticket{cartLineCount === 1 ? '' : 's'} in cart

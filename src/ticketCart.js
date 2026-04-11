@@ -2,6 +2,8 @@
 
 export const USER_STORAGE_KEY = 'zootopia_user'
 export const AUTH_CHANGED_EVENT = 'zootopia-auth-changed'
+/** Fired after a successful membership purchase so discount tier can refresh. */
+export const MEMBERSHIP_CHANGED_EVENT = 'zootopia-membership-changed'
 
 const CART_PREFIX = 'zootopia_ticket_cart_'
 

@@ -2,12 +2,10 @@ import { useState, useEffect, useMemo } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { Ticket, ArrowLeft, Minus, Plus } from 'lucide-react'
 import { apiUrl } from '../apiBase'
-import {
-  AUTH_CHANGED_EVENT,
-  getStoredUser,
-  loadTicketCart,
-  saveTicketCart,
-} from '../ticketCart'
+import MemberPriceDisplay from '../components/MemberPriceDisplay'
+import { useMembershipDiscounts } from '../hooks/useMembershipDiscounts'
+import { useStoredUser } from '../hooks/useStoredUser'
+import { loadTicketCart, saveTicketCart } from '../ticketCart'
 
 const MAX_QTY = 99
 
@@ -32,21 +30,14 @@ export default function TicketDetailPage() {
   const [ticket, setTicket] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
-  const [user, setUser] = useState(() => getStoredUser())
+  const user = useStoredUser()
   const [quantities, setQuantities] = useState({})
   const [checkoutBusy, setCheckoutBusy] = useState(false)
   const [checkoutError, setCheckoutError] = useState(null)
   const [checkoutSuccess, setCheckoutSuccess] = useState(false)
 
   const customerId = user?.customer_id != null ? user.customer_id : null
-
-  useEffect(() => {
-    function onAuth() {
-      setUser(getStoredUser())
-    }
-    window.addEventListener(AUTH_CHANGED_EVENT, onAuth)
-    return () => window.removeEventListener(AUTH_CHANGED_EVENT, onAuth)
-  }, [])
+  const memberDiscounts = useMembershipDiscounts(customerId != null)
 
   useEffect(() => {
     if (customerId == null) {
@@ -133,7 +124,7 @@ export default function TicketDetailPage() {
     return m
   }, [priceList, ticket])
 
-  const subtotal = useMemo(() => {
+  const subtotalPreDiscount = useMemo(() => {
     let s = 0
     for (const [idStr, q] of Object.entries(quantities)) {
       const id = Number(idStr)
@@ -144,6 +135,20 @@ export default function TicketDetailPage() {
     }
     return Math.round(s * 100) / 100
   }, [quantities, priceByTicketId])
+
+  const subtotal = useMemo(() => {
+    const f = memberDiscounts.tickets || 0
+    let s = 0
+    for (const [idStr, q] of Object.entries(quantities)) {
+      const id = Number(idStr)
+      const qty = Math.floor(Number(q))
+      if (qty <= 0) continue
+      const p = priceByTicketId.get(id) ?? 0
+      const pm = f > 0 ? Math.round(p * (1 - f) * 100) / 100 : p
+      s += pm * qty
+    }
+    return Math.round(s * 100) / 100
+  }, [quantities, priceByTicketId, memberDiscounts.tickets])
 
   function setLineQty(ticketTypeId, next) {
     if (customerId == null) return
@@ -242,6 +247,21 @@ export default function TicketDetailPage() {
         </div>
       )}
 
+      {customerId != null &&
+        !memberDiscounts.loading &&
+        memberDiscounts.tier &&
+        memberDiscounts.tickets > 0 && (
+          <div
+            className="mb-6 rounded-lg border border-primary/25 bg-primary/5 px-4 py-3 text-sm text-foreground"
+            role="status"
+          >
+            <span className="font-medium capitalize">{memberDiscounts.tier}</span> membership:{' '}
+            <span className="text-muted-foreground">
+              {Math.round(memberDiscounts.tickets * 100)}% off ticket prices at checkout.
+            </span>
+          </div>
+        )}
+
       {checkoutSuccess && (
         <div
           className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
@@ -270,7 +290,13 @@ export default function TicketDetailPage() {
         </div>
         <div className="min-w-0">
           <h1 className="font-heading text-2xl font-bold text-foreground truncate">{ticket.age_group}</h1>
-          <p className="text-muted-foreground">{formatPriceUsd(ticket.price)}</p>
+          <p className="text-muted-foreground">
+            <MemberPriceDisplay
+              amount={ticket.price}
+              discountFraction={memberDiscounts.tickets}
+              format={formatPriceUsd}
+            />
+          </p>
         </div>
       </div>
 
@@ -278,7 +304,16 @@ export default function TicketDetailPage() {
         <h2 className="font-heading text-lg font-semibold text-foreground mb-4">About</h2>
         <dl className="flex flex-col gap-4">
           <Field label="Age group" value={ticket.age_group} />
-          <Field label="Price" value={formatPriceUsd(ticket.price)} />
+          <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:gap-4">
+            <dt className="text-sm font-medium text-muted-foreground shrink-0 sm:w-40">Price</dt>
+            <dd className="text-foreground">
+              <MemberPriceDisplay
+                amount={ticket.price}
+                discountFraction={memberDiscounts.tickets}
+                format={formatPriceUsd}
+              />
+            </dd>
+          </div>
           <Field
             label="Valid days"
             value={
@@ -343,8 +378,20 @@ export default function TicketDetailPage() {
         <div className="flex flex-col gap-4 rounded-lg border border-border bg-card p-5 sm:flex-row sm:items-center sm:justify-between">
           <div>
             <p className="text-sm text-muted-foreground">Cart</p>
-            <p className="font-heading text-lg font-semibold text-foreground">
-              {cartLineCount} ticket{cartLineCount === 1 ? '' : 's'} · {formatPriceUsd(subtotal)}
+            <p className="font-heading text-lg font-semibold text-foreground tabular-nums">
+              {cartLineCount} ticket{cartLineCount === 1 ? '' : 's'} ·{' '}
+              {memberDiscounts.tickets > 0 &&
+              subtotalPreDiscount > subtotal &&
+              cartLineCount > 0 ? (
+                <>
+                  <span className="line-through text-muted-foreground font-normal mr-2">
+                    {formatPriceUsd(subtotalPreDiscount)}
+                  </span>
+                  <span className="text-primary">{formatPriceUsd(subtotal)}</span>
+                </>
+              ) : (
+                formatPriceUsd(subtotal)
+              )}
             </p>
             {cartLineCount > lineQty && (
               <p className="mt-1 text-xs text-muted-foreground">
