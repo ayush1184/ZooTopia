@@ -2108,15 +2108,86 @@ async function adminListReports() {
   };
 }
 
+/** Column order when a report returns zero rows (must match view SELECT lists). */
+const REPORT_COLUMNS = {
+  animal_health_summary: [
+    'animal_id',
+    'animal_name',
+    'species',
+    'enclosure_name',
+    'health_status',
+    'latest_visit_date',
+    'latest_diagnosis',
+    'latest_treatment',
+    'total_vet_spend',
+  ],
+  revenue_breakdown_by_venue: [
+    'venue_type',
+    'venue_id',
+    'venue_name',
+    'total_revenue',
+    'top_product_id',
+    'top_product_name',
+    'top_product_qty',
+    'top_product_revenue',
+  ],
+  worker_workload: [
+    'worker_id',
+    'worker_name',
+    'role',
+    'enclosure_name',
+    'feeding_schedule_count',
+    'vet_record_count',
+    'events_count',
+    'total_responsibilities',
+  ],
+};
+
+function isValidDateFormat(s) {
+  return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+}
+
+/** Rejects impossible calendar dates (e.g. 2025-02-30) so MySQL never throws. */
+function isCalendarDateString(s) {
+  if (!isValidDateFormat(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
 async function adminGetReport(reportId, url) {
   const def = ADMIN_REPORTS.find((r) => r.id === reportId);
   if (!def) return { data: { error: 'Unknown report' }, status: 404 };
 
-  const isValidDate = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
   const rawFrom = url?.searchParams?.get('from') ?? null;
-  const rawTo   = url?.searchParams?.get('to')   ?? null;
-  const fromDate = isValidDate(rawFrom) ? rawFrom : null;
-  const toDate   = isValidDate(rawTo)   ? rawTo   : null;
+  const rawTo = url?.searchParams?.get('to') ?? null;
+  const hasFromParam = rawFrom != null && String(rawFrom).trim() !== '';
+  const hasToParam = rawTo != null && String(rawTo).trim() !== '';
+
+  const fromDate =
+    hasFromParam && isValidDateFormat(rawFrom) && isCalendarDateString(rawFrom) ? rawFrom : null;
+  const toDate = hasToParam && isValidDateFormat(rawTo) && isCalendarDateString(rawTo) ? rawTo : null;
+
+  const emptyReportPayload = () => ({
+    data: {
+      report: { id: def.id, label: def.label },
+      columns: REPORT_COLUMNS[def.id] ?? [],
+      rows: [],
+    },
+    status: 200,
+  });
+
+  if (def.id === 'revenue_breakdown_by_venue' && (hasFromParam || hasToParam)) {
+    if (hasFromParam && (!isValidDateFormat(rawFrom) || !isCalendarDateString(rawFrom))) {
+      return emptyReportPayload();
+    }
+    if (hasToParam && (!isValidDateFormat(rawTo) || !isCalendarDateString(rawTo))) {
+      return emptyReportPayload();
+    }
+    if (fromDate && toDate && fromDate > toDate) {
+      return emptyReportPayload();
+    }
+  }
 
   const conn = await pool.getConnection();
   try {
@@ -2180,10 +2251,13 @@ async function adminGetReport(reportId, url) {
     }
 
     const [rows] = await conn.execute(queryStr, queryParams);
-    const columns =
+    let columns =
       Array.isArray(rows) && rows.length > 0 && rows[0] && typeof rows[0] === 'object'
         ? Object.keys(rows[0])
         : [];
+    if (Array.isArray(rows) && rows.length === 0 && REPORT_COLUMNS[def.id]) {
+      columns = REPORT_COLUMNS[def.id];
+    }
     return { data: { report: { id: def.id, label: def.label }, columns, rows }, status: 200 };
   } catch (err) {
     console.error('adminGetReport:', err);

@@ -210,11 +210,35 @@ function buildContextLine(reportId, rows, visibleRows, quickFilters, search, sor
   return `Showing ${shown} of ${total} ${subject} — ${parts.join(', ')}.`
 }
 
+const EMPTY_REPORT_KPIS = {
+  animal_health_summary: () => [
+    { label: 'Animals', value: '0' },
+    { label: 'With Vet Records', value: '0' },
+    { label: 'Never Seen by Vet', value: '0', warn: false },
+    { label: 'Total Vet Spend', value: formatCurrency(0) },
+  ],
+  revenue_breakdown_by_venue: () => [
+    { label: 'Total Revenue', value: formatCurrency(0) },
+    { label: 'Venues', value: '0' },
+    { label: 'Top Venue', value: '—' },
+    { label: 'Top Venue Revenue', value: formatCurrency(0) },
+  ],
+  worker_workload: () => [
+    { label: 'Workers', value: '0' },
+    { label: 'Avg Workload', value: '0.0' },
+    { label: 'Busiest Worker', value: '—' },
+    { label: 'Peak Workload', value: '—' },
+  ],
+}
+
 // ─── KPI computation ──────────────────────────────────────────────────────────
 // Receives visibleRows so cards always reflect the current filter state
 
 function computeKpis(reportId, visibleRows) {
-  if (!visibleRows.length) return []
+  if (!visibleRows.length) {
+    const empty = EMPTY_REPORT_KPIS[reportId]
+    return empty ? empty() : []
+  }
 
   if (reportId === 'animal_health_summary') {
     const total = visibleRows.length
@@ -705,11 +729,19 @@ export default function AdminReportsPage() {
     return () => { cancelled = true }
   }, [reportApiUrl])
 
+  const displayColumns = useMemo(() => {
+    if (columns.length > 0) return columns
+    if (selectedReportId && COLUMN_LABELS[selectedReportId]) {
+      return Object.keys(COLUMN_LABELS[selectedReportId])
+    }
+    return []
+  }, [columns, selectedReportId])
+
   const columnTypes = useMemo(() => {
     const m = {}
-    for (const c of columns) m[c] = inferColumnType(rows, c)
+    for (const c of displayColumns) m[c] = inferColumnType(rows, c)
     return m
-  }, [columns, rows])
+  }, [displayColumns, rows])
 
   const filteredRows = useMemo(() => {
     let result = rows
@@ -763,11 +795,11 @@ export default function AdminReportsPage() {
     }
 
     if (search.trim()) {
-      result = result.filter((r) => rowMatchesSearch(r, columns, search))
+      result = result.filter((r) => rowMatchesSearch(r, displayColumns, search))
     }
 
     return result
-  }, [rows, columns, search, quickFilters, selectedReportId])
+  }, [rows, displayColumns, search, quickFilters, selectedReportId])
 
   const visibleRows = useMemo(() => {
     if (!sort?.col) return filteredRows
@@ -802,10 +834,30 @@ export default function AdminReportsPage() {
   }, [search, quickFilters, revenueDateFrom, revenueDateTo])
 
   const contextLine = useMemo(
-    () => rows.length > 0
-      ? buildContextLine(selectedReportId, rows, visibleRows, quickFilters, search, sort, revenueDateFrom, revenueDateTo)
-      : null,
-    [selectedReportId, rows, visibleRows, quickFilters, search, sort, revenueDateFrom, revenueDateTo]
+    () =>
+      !reportLoading && selectedReportId
+        ? buildContextLine(
+            selectedReportId,
+            rows,
+            visibleRows,
+            quickFilters,
+            search,
+            sort,
+            revenueDateFrom,
+            revenueDateTo,
+          )
+        : null,
+    [
+      reportLoading,
+      selectedReportId,
+      rows,
+      visibleRows,
+      quickFilters,
+      search,
+      sort,
+      revenueDateFrom,
+      revenueDateTo,
+    ],
   )
 
   function handleRevenueDateChange(which, value) {
@@ -953,7 +1005,7 @@ export default function AdminReportsPage() {
                   {!reportLoading && rows.length > 0 && (
                     <button
                       type="button"
-                      onClick={() => exportCsv(selectedReportId, columns, visibleRows, columnTypes)}
+                      onClick={() => exportCsv(selectedReportId, displayColumns, visibleRows, columnTypes)}
                       className="flex items-center gap-1.5 font-heading text-xs font-semibold tracking-wider px-3 py-1.5 rounded-sm border border-border text-foreground hover:bg-muted transition-colors"
                       title="Export current view to CSV"
                     >
@@ -971,8 +1023,6 @@ export default function AdminReportsPage() {
                 </div>
               ) : reportError ? (
                 <p className="text-sm text-red-600 dark:text-red-400 py-4">{reportError}</p>
-              ) : rows.length === 0 ? (
-                <p className="text-sm text-muted-foreground py-4">No rows returned for the selected criteria.</p>
               ) : (
                 <>
                   {/* KPI cards — driven by visibleRows so they update with filters */}
@@ -1015,7 +1065,7 @@ export default function AdminReportsPage() {
                     <table className="min-w-full text-sm">
                       <thead className="bg-muted/40 sticky top-0">
                         <tr>
-                          {columns.map((c) => {
+                          {displayColumns.map((c) => {
                             const active = sort.col === c
                             const indicator = active ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ''
                             return (
@@ -1039,8 +1089,16 @@ export default function AdminReportsPage() {
                       <tbody>
                         {visibleRows.length === 0 ? (
                           <tr className="border-t border-border">
-                            <td className="px-3 py-6 text-muted-foreground" colSpan={columns.length}>
-                              No rows match your filters.
+                            <td
+                              className="px-3 py-6 text-muted-foreground"
+                              colSpan={Math.max(1, displayColumns.length)}
+                            >
+                              {rows.length > 0
+                                ? 'No rows match your filters.'
+                                : selectedReportId === 'revenue_breakdown_by_venue'
+                                    && (revenueDateFrom || revenueDateTo)
+                                  ? 'No transactions for the selected date range or filters.'
+                                  : 'No rows returned for this report.'}
                             </td>
                           </tr>
                         ) : (
@@ -1050,7 +1108,7 @@ export default function AdminReportsPage() {
                               className="border-t border-border hover:bg-muted/30 cursor-pointer"
                               onClick={() => setOpenRow(r)}
                             >
-                              {columns.map((c) => (
+                              {displayColumns.map((c) => (
                                 <td key={c} className="px-3 py-2 text-foreground/90 whitespace-nowrap">
                                   <RenderCell
                                     col={c}
@@ -1082,7 +1140,7 @@ export default function AdminReportsPage() {
         onClose={() => setOpenRow(null)}
         title={selectedReport?.label || 'Row details'}
         row={openRow}
-        columns={columns}
+        columns={displayColumns}
         columnTypes={columnTypes}
         reportId={selectedReportId}
         maxWorkload={maxWorkload}
