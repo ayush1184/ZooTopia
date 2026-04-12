@@ -29,7 +29,7 @@ function formatDate(dateStr) {
 // ── Animals Tab ──────────────────────────────────────────────────────────────
 
 function AddRecordForm({ animalId, onSaved }) {
-  const [form, setForm] = useState({ visit_date: '', diagnosis: '', treatment: '', notes: '', cost: '' })
+  const [form, setForm] = useState({ visit_date: '', diagnosis: '', treatment: '', notes: '', cost: '', isUnderTreatment: false })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
 
@@ -48,11 +48,12 @@ function AddRecordForm({ animalId, onSaved }) {
           treatment: form.treatment || null,
           notes: form.notes || null,
           cost: form.cost !== '' ? Number(form.cost) : null,
+          isUnderTreatment: form.isUnderTreatment,
         }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) { setError(data.error || 'Failed to save'); return }
-      setForm({ visit_date: '', diagnosis: '', treatment: '', notes: '', cost: '' })
+      setForm({ visit_date: '', diagnosis: '', treatment: '', notes: '', cost: '', isUnderTreatment: false })
       onSaved?.()
     } catch {
       setError('Unable to reach server.')
@@ -120,6 +121,18 @@ function AddRecordForm({ animalId, onSaved }) {
           placeholder="Additional observations…"
         />
       </div>
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={form.isUnderTreatment}
+          onChange={e => setForm(f => ({ ...f, isUnderTreatment: e.target.checked }))}
+          className="w-4 h-4 accent-primary"
+        />
+        <span className="text-xs font-medium text-foreground">
+          Animal is under active treatment
+          <span className="ml-1 text-muted-foreground">(moves status from Sick → Under observation)</span>
+        </span>
+      </label>
       <button
         type="submit"
         disabled={saving}
@@ -667,6 +680,69 @@ function FeedingSchedulesTab() {
   )
 }
 
+// ── Sick Reports Tab ─────────────────────────────────────────────────────────
+
+function SickReportsTab() {
+  const [reports, setReports] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(apiUrl('/api/vet/sick-reports'), { credentials: 'include' })
+      .then(r => r.json())
+      .then(data => { if (!cancelled) setReports(Array.isArray(data) ? data : []) })
+      .catch(() => { if (!cancelled) setError('Unable to load sick reports.') })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [])
+
+  if (loading) return (
+    <div className="flex items-center gap-2 py-8 text-muted-foreground text-sm">
+      <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      Loading sick reports…
+    </div>
+  )
+  if (error) return <p className="py-8 text-sm text-red-600">{error}</p>
+
+  return (
+    <div>
+      <p className="text-sm text-muted-foreground mb-4">
+        {reports.length} pending report{reports.length !== 1 ? 's' : ''} from zookeepers
+      </p>
+      {reports.length === 0 ? (
+        <p className="text-muted-foreground text-sm">No pending sick reports.</p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {reports.map(r => (
+            <div key={r.sick_report_id} className="border border-border rounded-sm p-4 bg-card">
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div>
+                  <span className="font-medium text-foreground">{r.animal_name}</span>
+                  <span className="ml-2 text-xs text-muted-foreground">{r.species_name}</span>
+                  <span className={`ml-2 text-xs px-2 py-0.5 rounded-full font-medium ${healthBadgeClass(r.health_status)}`}>
+                    {r.health_status || 'Unknown'}
+                  </span>
+                </div>
+                <span className="text-xs text-muted-foreground shrink-0">
+                  {r.reported_at ? formatDate(String(r.reported_at)) : '—'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Reported by: <span className="text-foreground">{r.reporter_first_name} {r.reporter_last_name}</span>
+              </p>
+              {r.notes && <p className="mt-2 text-sm text-foreground/80 italic">"{r.notes}"</p>}
+              <p className="mt-2 text-xs text-muted-foreground">
+                Go to <span className="font-medium text-foreground">Animals &amp; Health</span> → expand the animal → add a vet record to begin treatment. Mark the animal <span className="font-medium text-foreground">Healthy</span> when done to notify the zookeeper.
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function VetDashboard() {
@@ -733,10 +809,22 @@ export default function VetDashboard() {
         >
           Feeding Schedules
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('sickReports')}
+          className={`font-heading text-sm font-semibold tracking-wider px-5 py-3 border-b-2 transition-colors ${
+            tab === 'sickReports'
+              ? 'border-primary text-primary'
+              : 'border-transparent text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          Sick Reports
+        </button>
       </div>
 
       {tab === 'animals' && <AnimalsTab />}
       {tab === 'feeding' && <FeedingSchedulesTab />}
+      {tab === 'sickReports' && <SickReportsTab />}
     </div>
   )
 }

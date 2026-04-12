@@ -434,6 +434,16 @@ const server = http.createServer(async (req, res) => {
     }
     return;
   }
+  if (url.pathname.startsWith('/api/worker/')) {
+    try {
+      const response = await handleWorker(req, url);
+      jsonResponse(req, res, response.data, response.status, response.headers || {});
+    } catch (err) {
+      console.error('worker route:', err);
+      jsonResponse(req, res, { error: 'Request failed' }, 500);
+    }
+    return;
+  }
   jsonResponse(req, res, { error: 'Not found' }, 404);
   } catch (err) {
     console.error('Unhandled request error:', err);
@@ -739,7 +749,7 @@ async function handleMe(req) {
     }
     if (session.worker_id != null) {
       const [rows] = await conn.execute(
-        `SELECT w.first_name, w.last_name, w.role AS job_role, w.hire_date, w.salary
+        `SELECT w.first_name, w.last_name, w.role AS job_role, w.hire_date, w.salary, w.enclosure_id
          FROM Worker w WHERE w.worker_id = ? AND w.is_active = 1`,
         [session.worker_id],
       );
@@ -758,6 +768,7 @@ async function handleMe(req) {
           job_role: w.job_role,
           hire_date: fmtDate(w.hire_date),
           salary: w.salary != null ? Number(w.salary) : null,
+          enclosure_id: w.enclosure_id != null ? Number(w.enclosure_id) : null,
         },
         status: 200,
       };
@@ -908,6 +919,12 @@ async function requireAdmin(req) {
   } finally {
     conn?.release();
   }
+}
+
+async function requireWorker(req) {
+  const session = getSession(req);
+  if (!session?.worker_id) return { data: { error: 'Unauthorized' }, status: 401 };
+  return null;
 }
 
 async function requireVet(req) {
@@ -1604,6 +1621,197 @@ async function listWorkerTransactions(req) {
   } finally {
     conn?.release();
   }
+}
+
+async function workerListAnimals(req) {
+  const session = getSession(req);
+  const conn = await pool.getConnection();
+  try {
+    const [wRows] = await conn.execute(
+      'SELECT enclosure_id FROM Worker WHERE worker_id = ? AND is_active = 1',
+      [session.worker_id],
+    );
+    const encId = wRows[0]?.enclosure_id;
+    let sql = `SELECT a.animal_id, a.name, a.common_name AS species_name, a.health_status,
+              e.name AS enclosure_name
+       FROM Animal a
+       JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
+       WHERE a.is_active = 1 AND e.is_active = 1`;
+    const params = [];
+    if (encId != null) {
+      sql += ' AND a.enclosure_id = ?';
+      params.push(Number(encId));
+    }
+    sql += ' ORDER BY a.common_name, a.name';
+    const [rows] = await conn.execute(sql, params);
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('workerListAnimals:', err);
+    return { data: { error: 'Failed to list animals' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function workerReportSick(req) {
+  const session = getSession(req);
+  let body;
+  try { body = await readBody(req); } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const { animal_id, notes } = body || {};
+  if (!animal_id) return { data: { error: 'Missing required field: animal_id' }, status: 400 };
+  const conn = await pool.getConnection();
+  try {
+    const [workerRows] = await conn.execute(
+      'SELECT enclosure_id FROM Worker WHERE worker_id = ? AND is_active = 1',
+      [session.worker_id],
+    );
+    if (!workerRows.length) {
+      return { data: { error: 'Unauthorized' }, status: 401 };
+    }
+    const assignedEnc = workerRows[0].enclosure_id;
+
+    const [animals] = await conn.execute(
+      'SELECT animal_id, health_status, enclosure_id FROM Animal WHERE animal_id = ? AND is_active = 1',
+      [Number(animal_id)],
+    );
+    if (!Array.isArray(animals) || animals.length === 0) {
+      return { data: { error: 'Animal not found' }, status: 404 };
+    }
+    if (assignedEnc != null) {
+      if (Number(animals[0].enclosure_id) !== Number(assignedEnc)) {
+        return { data: { error: 'Not your enclosure' }, status: 403 };
+      }
+    }
+    const [existing] = await conn.execute(
+      `SELECT sick_report_id FROM SickReport WHERE animal_id = ? AND worker_id = ? AND status = 'pending'`,
+      [Number(animal_id), session.worker_id],
+    );
+    if (existing.length > 0) {
+      return { data: { error: 'You already have a pending report for this animal' }, status: 409 };
+    }
+    const [r] = await conn.execute(
+      'INSERT INTO SickReport (animal_id, worker_id, notes) VALUES (?, ?, ?)',
+      [Number(animal_id), session.worker_id, notes ? String(notes).trim() : null],
+    );
+    // Trigger trg_sick_report_auto_status handles the health_status update automatically
+    return { data: { success: true, sick_report_id: r.insertId }, status: 201 };
+  } catch (err) {
+    console.error('workerReportSick:', err);
+    return { data: { error: 'Failed to submit sick report' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function workerListNotifications(req) {
+  const session = getSession(req);
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT wn.notification_id, wn.message, wn.is_read, wn.created_at,
+              a.name AS animal_name, a.common_name AS species_name, wn.animal_id
+       FROM WorkerNotification wn
+       JOIN Animal a ON wn.animal_id = a.animal_id
+       WHERE wn.worker_id = ?
+       ORDER BY wn.created_at DESC`,
+      [session.worker_id],
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('workerListNotifications:', err);
+    return { data: { error: 'Failed to load notifications' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function workerMarkNotificationRead(req, notificationId) {
+  const session = getSession(req);
+  const conn = await pool.getConnection();
+  try {
+    const [r] = await conn.execute(
+      'UPDATE WorkerNotification SET is_read = 1 WHERE notification_id = ? AND worker_id = ?',
+      [notificationId, session.worker_id],
+    );
+    if (r.affectedRows === 0) return { data: { error: 'Notification not found' }, status: 404 };
+    return { data: { success: true }, status: 200 };
+  } catch (err) {
+    console.error('workerMarkNotificationRead:', err);
+    return { data: { error: 'Failed to update notification' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function workerGetAnimalVetRecords(req, animalId) {
+  const session = getSession(req);
+  const conn = await pool.getConnection();
+  try {
+    const [workerRows] = await conn.execute(
+      'SELECT enclosure_id FROM Worker WHERE worker_id = ? AND is_active = 1',
+      [session.worker_id],
+    );
+    if (!workerRows.length) {
+      return { data: { error: 'Unauthorized' }, status: 401 };
+    }
+    const assignedEnc = workerRows[0].enclosure_id;
+    if (assignedEnc == null) {
+      return { data: { error: 'Not your enclosure' }, status: 403 };
+    }
+
+    const [animalRows] = await conn.execute(
+      'SELECT animal_id, enclosure_id FROM Animal WHERE animal_id = ? AND is_active = 1',
+      [animalId],
+    );
+    if (!animalRows.length) {
+      return { data: { error: 'Animal not found' }, status: 404 };
+    }
+    if (Number(animalRows[0].enclosure_id) !== Number(assignedEnc)) {
+      return { data: { error: 'Not your enclosure' }, status: 403 };
+    }
+
+    const [rows] = await conn.execute(
+      `SELECT vr.vet_record_id, vr.visit_date, vr.diagnosis, vr.treatment, vr.notes, vr.cost,
+              w.first_name, w.last_name
+       FROM VetRecord vr
+       LEFT JOIN Worker w ON vr.worker_id = w.worker_id AND w.is_active = 1
+       JOIN Animal a ON a.animal_id = vr.animal_id
+       WHERE vr.animal_id = ?
+         AND a.is_active = 1
+       ORDER BY vr.visit_date DESC`,
+      [animalId],
+    );
+    return {
+      data: rows.map(r => ({ ...r, visit_date: fmtDate(r.visit_date) })),
+      status: 200,
+    };
+  } catch (err) {
+    console.error('workerGetAnimalVetRecords:', err);
+    return { data: { error: 'Failed to load vet records' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function handleWorker(req, url) {
+  const forbidden = await requireWorker(req);
+  if (forbidden) return forbidden;
+
+  const path = url.pathname;
+  const method = req.method;
+  const notifReadMatch = path.match(/^\/api\/worker\/notifications\/(\d+)\/read$/);
+  const animalVetRecordsMatch = path.match(/^\/api\/worker\/animals\/(\d+)\/vet-records$/);
+
+  if (path === '/api/worker/animals' && method === 'GET') return workerListAnimals(req);
+  if (animalVetRecordsMatch && method === 'GET')
+    return workerGetAnimalVetRecords(req, Number(animalVetRecordsMatch[1]));
+  if (path === '/api/worker/report-sick' && method === 'POST') return workerReportSick(req);
+  if (path === '/api/worker/notifications' && method === 'GET') return workerListNotifications(req);
+  if (notifReadMatch && method === 'PUT') return workerMarkNotificationRead(req, Number(notifReadMatch[1]));
+
+  return { data: { error: 'Not found' }, status: 404 };
 }
 
 async function getEnclosure(enclosureId) {
@@ -3198,8 +3406,33 @@ async function handleVet(req, url) {
     return vetCreateFeedingSchedule(req, session.worker_id);
   if (feedingScheduleIdMatch && method === 'DELETE')
     return vetDeleteFeedingSchedule(Number(feedingScheduleIdMatch[1]));
+  if (path === '/api/vet/sick-reports' && method === 'GET')
+    return vetListSickReports();
 
   return { data: { error: 'Not found' }, status: 404 };
+}
+
+async function vetListSickReports() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT sr.sick_report_id, sr.animal_id, sr.worker_id, sr.reported_at,
+              sr.notes, sr.status,
+              a.name AS animal_name, a.common_name AS species_name, a.health_status,
+              w.first_name AS reporter_first_name, w.last_name AS reporter_last_name
+       FROM SickReport sr
+       JOIN Animal a ON sr.animal_id = a.animal_id
+       JOIN Worker w ON sr.worker_id = w.worker_id
+       WHERE sr.status = 'pending'
+       ORDER BY sr.reported_at DESC`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('vetListSickReports:', err);
+    return { data: { error: 'Failed to list sick reports' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
 }
 
 async function vetListAnimals() {
@@ -3265,7 +3498,7 @@ async function vetCreateRecord(req, animalId, workerId) {
   } catch {
     return { data: { error: 'Invalid JSON' }, status: 400 };
   }
-  const { visit_date, diagnosis, treatment, notes, cost } = body || {};
+  const { visit_date, diagnosis, treatment, notes, cost, isUnderTreatment } = body || {};
   if (!visit_date || !diagnosis) {
     return { data: { error: 'Missing required fields: visit_date, diagnosis' }, status: 400 };
   }
@@ -3279,8 +3512,8 @@ async function vetCreateRecord(req, animalId, workerId) {
       return { data: { error: 'Animal not found' }, status: 404 };
     }
     const [r] = await conn.execute(
-      `INSERT INTO VetRecord (animal_id, worker_id, visit_date, diagnosis, treatment, notes, cost)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO VetRecord (animal_id, worker_id, visit_date, diagnosis, treatment, notes, cost, isUnderTreatment)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         animalId,
         workerId || null,
@@ -3289,8 +3522,17 @@ async function vetCreateRecord(req, animalId, workerId) {
         treatment ? String(treatment).trim() : null,
         notes ? String(notes).trim() : null,
         cost != null && cost !== '' ? Number(cost) : null,
+        isUnderTreatment ? 1 : 0,
       ],
     );
+    // If starting active treatment, move status from Sick → Under observation
+    if (isUnderTreatment) {
+      await conn.execute(
+        `UPDATE Animal SET health_status = 'Under observation'
+         WHERE animal_id = ? AND is_active = 1 AND health_status = 'Sick'`,
+        [animalId],
+      );
+    }
     return { data: { success: true, vet_record_id: r.insertId }, status: 201 };
   } catch (err) {
     console.error('vetCreateRecord:', err);

@@ -157,6 +157,7 @@ CREATE TABLE VetRecord (
     treatment       TEXT,
     notes           TEXT,
     cost            DECIMAL(10,2),
+    isUnderTreatment BOOLEAN        NOT NULL DEFAULT 0,
     CONSTRAINT fk_vetrecord_animal
         FOREIGN KEY (animal_id) REFERENCES Animal(animal_id)
         ON UPDATE CASCADE ON DELETE CASCADE,
@@ -316,65 +317,103 @@ CREATE TABLE UserAccount (
 ) ENGINE=InnoDB;
 
 -- =========================
+-- Sick reporting
+-- =========================
+
+CREATE TABLE SickReport (
+    sick_report_id  INT AUTO_INCREMENT PRIMARY KEY,
+    animal_id       INT          NOT NULL,
+    worker_id       INT          NOT NULL,
+    reported_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    notes           TEXT,
+    status          VARCHAR(50)  NOT NULL DEFAULT 'pending',
+    CONSTRAINT fk_sickreport_animal
+        FOREIGN KEY (animal_id) REFERENCES Animal(animal_id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_sickreport_worker
+        FOREIGN KEY (worker_id) REFERENCES Worker(worker_id)
+        ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE WorkerNotification (
+    notification_id INT AUTO_INCREMENT PRIMARY KEY,
+    worker_id       INT          NOT NULL,
+    animal_id       INT          NOT NULL,
+    sick_report_id  INT          NOT NULL,
+    message         TEXT         NOT NULL,
+    is_read         TINYINT(1)   NOT NULL DEFAULT 0,
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_notif_worker
+        FOREIGN KEY (worker_id) REFERENCES Worker(worker_id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_notif_animal
+        FOREIGN KEY (animal_id) REFERENCES Animal(animal_id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_notif_sickreport
+        FOREIGN KEY (sick_report_id) REFERENCES SickReport(sick_report_id)
+        ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- =========================
 -- Triggers
 -- =========================
 
 DROP TRIGGER IF EXISTS trg_animal_insert;
 DROP TRIGGER IF EXISTS trg_animal_delete;
 DROP TRIGGER IF EXISTS trg_animal_update_enclosure;
--- Backwards-compat for older init scripts (pre-renaming)
 DROP TRIGGER IF EXISTS trg_after_animal_insert;
 DROP TRIGGER IF EXISTS trg_after_animal_delete;
+DROP TRIGGER IF EXISTS trg_sick_report_auto_status;
+DROP TRIGGER IF EXISTS trg_animal_healthy_notify;
 
--- Increment on animal arrival
 DELIMITER $$
 
-CREATE TRIGGER trg_animal_insert
-AFTER INSERT ON Animal
+-- Trigger 1: When a zookeeper files a SickReport, automatically mark the animal as Sick
+--            (unless the vet has already flagged it as Under observation or worse).
+--            This ensures the animal appears highlighted on the vet dashboard immediately.
+
+CREATE TRIGGER trg_sick_report_auto_status
+AFTER INSERT ON SickReport
 FOR EACH ROW
 BEGIN
-  DECLARE v_enc_id INT;
-  SET v_enc_id = NEW.enclosure_id;
-
-  UPDATE Enclosure
-  SET    current_occupancy = current_occupancy + 1
-  WHERE  enclosure_id = v_enc_id;
+  UPDATE Animal
+  SET    health_status = 'Sick'
+  WHERE  animal_id = NEW.animal_id
+    AND  is_active  = 1
+    AND  health_status NOT IN ('Sick', 'Under observation', 'Injured');
 END$$
 
--- Decrement on animal removal
+-- Trigger 2: When a vet marks an animal as Healthy, notify every zookeeper who filed
+--            a pending SickReport for that animal, then mark those reports resolved.
 
-CREATE TRIGGER trg_animal_delete
-AFTER DELETE ON Animal
-FOR EACH ROW
-BEGIN
-  DECLARE v_enc_id INT;
-  SET v_enc_id = OLD.enclosure_id;
-
-  UPDATE Enclosure
-  SET    current_occupancy = GREATEST(current_occupancy - 1, 0)
-  WHERE  enclosure_id = v_enc_id;
-END$$
-
-
--- Handle enclosure transfer (animal moves between enclosures)
-
-CREATE TRIGGER trg_animal_update_enclosure
+CREATE TRIGGER trg_animal_healthy_notify
 AFTER UPDATE ON Animal
 FOR EACH ROW
 BEGIN
-  DECLARE v_old_enc_id INT;
-  DECLARE v_new_enc_id INT;
-  SET v_old_enc_id = OLD.enclosure_id;
-  SET v_new_enc_id = NEW.enclosure_id;
+  IF (OLD.health_status IS NULL OR OLD.health_status <> 'Healthy')
+     AND NEW.health_status = 'Healthy' THEN
 
-  IF v_old_enc_id <> v_new_enc_id THEN
-    UPDATE Enclosure
-    SET    current_occupancy = GREATEST(current_occupancy - 1, 0)
-    WHERE  enclosure_id = v_old_enc_id;
+    INSERT INTO WorkerNotification
+           (worker_id, animal_id, sick_report_id, message, created_at)
+    SELECT sr.worker_id,
+           NEW.animal_id,
+           sr.sick_report_id,
+           CONCAT(
+               NEW.name,
+               ' (',
+               COALESCE(NEW.common_name, 'unknown species'),
+               ') has been treated by the vet and is now Healthy. Ready to return to normal care.'
+           ),
+           NOW()
+    FROM   SickReport sr
+    WHERE  sr.animal_id = NEW.animal_id
+      AND  sr.status    = 'pending';
 
-    UPDATE Enclosure
-    SET    current_occupancy = current_occupancy + 1
-    WHERE  enclosure_id = v_new_enc_id;
+    UPDATE SickReport
+    SET    status = 'resolved'
+    WHERE  animal_id = NEW.animal_id
+      AND  status    = 'pending';
+
   END IF;
 END$$
 

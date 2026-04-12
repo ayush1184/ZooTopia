@@ -61,6 +61,18 @@ export default function SettingsPage() {
   const [workerTransactionsLoading, setWorkerTransactionsLoading] = useState(false)
   const [workerTransactionsError, setWorkerTransactionsError] = useState(null)
 
+  // Zookeeper sick reporting
+  const [workerAnimals, setWorkerAnimals] = useState([])
+  const [reportForm, setReportForm] = useState({ animal_id: '', notes: '' })
+  const [reportSaving, setReportSaving] = useState(false)
+  const [reportError, setReportError] = useState(null)
+  const [reportSuccess, setReportSuccess] = useState(false)
+
+  // Zookeeper notifications
+  const [notifications, setNotifications] = useState([])
+  const [notificationsLoading, setNotificationsLoading] = useState(false)
+  const [notificationsError, setNotificationsError] = useState(null)
+
   // Edit mode state
   const [editing, setEditing] = useState(false)
   const [editForm, setEditForm] = useState({})
@@ -208,6 +220,62 @@ export default function SettingsPage() {
       cancelled = true
     }
   }, [profile])
+
+  useEffect(() => {
+    if (!profile || profile.type !== 'worker' || String(profile.role ?? '').toLowerCase() !== 'worker') return
+    let cancelled = false
+    fetch(apiUrl('/api/worker/animals'), { credentials: 'include' })
+      .then(r => r.ok ? r.json() : [])
+      .then(data => { if (!cancelled) setWorkerAnimals(Array.isArray(data) ? data : []) })
+      .catch(() => {})
+    return () => { cancelled = true }
+  }, [profile])
+
+  useEffect(() => {
+    if (!profile || profile.type !== 'worker' || String(profile.role ?? '').toLowerCase() !== 'worker') return
+    let cancelled = false
+    setNotificationsLoading(true)
+    fetch(apiUrl('/api/worker/notifications'), { credentials: 'include' })
+      .then(r => r.json())
+      .then(data => { if (!cancelled) setNotifications(Array.isArray(data) ? data : []) })
+      .catch(() => { if (!cancelled) setNotificationsError('Unable to load notifications.') })
+      .finally(() => { if (!cancelled) setNotificationsLoading(false) })
+    return () => { cancelled = true }
+  }, [profile])
+
+  async function handleReportSick(e) {
+    e.preventDefault()
+    setReportSaving(true)
+    setReportError(null)
+    setReportSuccess(false)
+    try {
+      const res = await fetch(apiUrl('/api/worker/report-sick'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ animal_id: Number(reportForm.animal_id), notes: reportForm.notes || null }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok) { setReportError(data.error || 'Failed to submit report'); return }
+      setReportSuccess(true)
+      setReportForm({ animal_id: '', notes: '' })
+      setTimeout(() => setReportSuccess(false), 4000)
+    } catch {
+      setReportError('Unable to reach server.')
+    } finally {
+      setReportSaving(false)
+    }
+  }
+
+  async function handleMarkRead(notificationId) {
+    try {
+      await fetch(apiUrl(`/api/worker/notifications/${notificationId}/read`), {
+        method: 'PUT',
+        credentials: 'include',
+      })
+      setNotifications(ns => ns.map(n => n.notification_id === notificationId ? { ...n, is_read: 1 } : n))
+    } catch { /* ignore */ }
+  }
 
   function startEditing() {
     setEditForm(
@@ -582,6 +650,109 @@ export default function SettingsPage() {
               </div>
             </div>
           </section>
+        )}
+
+        {!isCustomer && profile.type === 'worker' && String(profile.role ?? '').toLowerCase() === 'worker' && (
+          <>
+            <section className="bg-card border border-border rounded-lg p-6 mt-6">
+              <h2 className="font-heading text-lg font-semibold text-foreground mb-1">Report sick animal</h2>
+              <p className="text-muted-foreground text-sm mb-4">
+                If you notice an animal showing signs of illness, report it here. A veterinarian will be notified to assess and treat the animal.
+              </p>
+              <form onSubmit={handleReportSick} className="flex flex-col gap-3">
+                {reportError && (
+                  <p className="px-3 py-2 rounded-sm bg-red-50 text-red-700 text-sm" role="alert">{reportError}</p>
+                )}
+                {reportSuccess && (
+                  <p className="px-3 py-2 rounded-sm bg-green-50 text-green-700 text-sm" role="status">
+                    Report submitted. The vet team has been notified.
+                  </p>
+                )}
+                <div>
+                  <label className="block text-sm font-medium text-foreground mb-1.5">Animal *</label>
+                  <select
+                    value={reportForm.animal_id}
+                    onChange={e => setReportForm(f => ({ ...f, animal_id: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
+                    required
+                  >
+                    <option value="">Select an animal…</option>
+                    {workerAnimals.map(a => (
+                      <option key={a.animal_id} value={a.animal_id}>
+                        {a.name} ({a.species_name}) — {a.enclosure_name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium text-foreground mb-1.5">Observations / notes</label>
+                  <textarea
+                    value={reportForm.notes}
+                    onChange={e => setReportForm(f => ({ ...f, notes: e.target.value }))}
+                    className="w-full px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm resize-none"
+                    rows={3}
+                    placeholder="Describe what you observed (e.g. lethargy, loss of appetite, unusual behaviour)…"
+                  />
+                </div>
+                <div>
+                  <button
+                    type="submit"
+                    disabled={reportSaving || !reportForm.animal_id}
+                    className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity disabled:opacity-60 disabled:pointer-events-none"
+                  >
+                    {reportSaving ? 'Submitting…' : 'Submit report'}
+                  </button>
+                </div>
+              </form>
+            </section>
+
+            <section className="bg-card border border-border rounded-lg p-6 mt-6">
+              <h2 className="font-heading text-lg font-semibold text-foreground mb-1">Animal health notifications</h2>
+              <p className="text-muted-foreground text-sm mb-4">
+                You will be notified here when an animal you reported has been treated and marked healthy.
+              </p>
+              {notificationsLoading ? (
+                <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                  <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
+                  Loading…
+                </div>
+              ) : notificationsError ? (
+                <p className="text-sm text-red-600">{notificationsError}</p>
+              ) : notifications.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No notifications yet.</p>
+              ) : (
+                <div className="flex flex-col gap-3">
+                  {notifications.map(n => (
+                    <div
+                      key={n.notification_id}
+                      className={`p-4 rounded-sm border ${n.is_read ? 'border-border bg-background' : 'border-primary/30 bg-primary/5'}`}
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          {!n.is_read && (
+                            <span className="inline-block mb-1 text-xs font-semibold text-primary px-2 py-0.5 rounded-full bg-primary/10">New</span>
+                          )}
+                          <p className="text-sm text-foreground">{n.message}</p>
+                          <p className="text-xs text-muted-foreground mt-1">
+                            {n.created_at ? new Date(n.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '—'}
+                          </p>
+                        </div>
+                        {!n.is_read && (
+                          <button
+                            type="button"
+                            onClick={() => handleMarkRead(n.notification_id)}
+                            className="shrink-0 text-xs font-semibold text-primary hover:underline"
+                          >
+                            Mark read
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          </>
         )}
 
         {isCustomer && (
