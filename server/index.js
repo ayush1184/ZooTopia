@@ -2099,6 +2099,11 @@ const ADMIN_REPORTS = [
     description: 'Counts of feeding schedules, vet records, and events per worker.',
     view: 'v_worker_workload',
   },
+  {
+    id: 'financial_summary',
+    label: 'Financial summary',
+    description: 'Earned revenue vs expenses by category with optional date range.',
+  },
 ];
 
 async function adminListReports() {
@@ -2141,6 +2146,13 @@ const REPORT_COLUMNS = {
     'events_count',
     'total_responsibilities',
   ],
+  financial_summary: [
+    'flow_type',
+    'source_type',
+    'category',
+    'record_count',
+    'total_amount',
+  ],
 };
 
 function isValidDateFormat(s) {
@@ -2168,6 +2180,9 @@ async function adminGetReport(reportId, url) {
     hasFromParam && isValidDateFormat(rawFrom) && isCalendarDateString(rawFrom) ? rawFrom : null;
   const toDate = hasToParam && isValidDateFormat(rawTo) && isCalendarDateString(rawTo) ? rawTo : null;
 
+  const rawVenueType = url?.searchParams?.get('venue_type') ?? null;
+  const venueType = ['GiftShop', 'FoodStand'].includes(rawVenueType) ? rawVenueType : null;
+
   const emptyReportPayload = () => ({
     data: {
       report: { id: def.id, label: def.label },
@@ -2177,7 +2192,7 @@ async function adminGetReport(reportId, url) {
     status: 200,
   });
 
-  if (def.id === 'revenue_breakdown_by_venue' && (hasFromParam || hasToParam)) {
+  if ((def.id === 'revenue_breakdown_by_venue' || def.id === 'financial_summary') && (hasFromParam || hasToParam)) {
     if (hasFromParam && (!isValidDateFormat(rawFrom) || !isCalendarDateString(rawFrom))) {
       return emptyReportPayload();
     }
@@ -2194,11 +2209,17 @@ async function adminGetReport(reportId, url) {
     let queryStr;
     let queryParams = [];
 
-    if (def.id === 'revenue_breakdown_by_venue' && (fromDate || toDate)) {
+    if (def.id === 'revenue_breakdown_by_venue' && (fromDate || toDate || venueType)) {
       const dateClauses = [];
       if (fromDate) { dateClauses.push('DATE(t.transaction_time) >= ?'); queryParams.push(fromDate); }
       if (toDate)   { dateClauses.push('DATE(t.transaction_time) <= ?'); queryParams.push(toDate); }
-      const dateWhere = ' AND ' + dateClauses.join(' AND ');
+      const dateWhere = dateClauses.length ? ' AND ' + dateClauses.join(' AND ') : '';
+
+      const venueTypeWhere = venueType === 'GiftShop'
+        ? ' AND t.gift_shop_id IS NOT NULL'
+        : venueType === 'FoodStand'
+        ? ' AND t.food_stand_id IS NOT NULL'
+        : '';
 
       queryStr = `
         WITH sales AS (
@@ -2220,7 +2241,7 @@ async function adminGetReport(reportId, url) {
               (t.gift_shop_id IS NOT NULL AND gs.gift_shop_id IS NOT NULL)
               OR (t.food_stand_id IS NOT NULL AND fs.food_stand_id IS NOT NULL)
             )
-            ${dateWhere}
+            ${dateWhere}${venueTypeWhere}
           GROUP BY
             CASE WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop'
                  WHEN t.food_stand_id IS NOT NULL THEN 'FoodStand'
@@ -2244,6 +2265,71 @@ async function adminGetReport(reportId, url) {
         JOIN ranked r ON r.venue_type = t.venue_type AND r.venue_id = t.venue_id
                       AND r.venue_name = t.venue_name AND r.rnk = 1
         LEFT JOIN Product p ON p.product_id = r.product_id
+        LIMIT 500
+      `;
+    } else if (def.id === 'financial_summary') {
+      const txDate = [];
+      const memDate = [];
+      const vetDate = [];
+      if (fromDate) {
+        txDate.push('DATE(t.transaction_time) >= ?');  queryParams.push(fromDate);
+        memDate.push('start_date >= ?');               queryParams.push(fromDate);
+        vetDate.push('visit_date >= ?');               queryParams.push(fromDate);
+      }
+      if (toDate) {
+        txDate.push('DATE(t.transaction_time) <= ?');  queryParams.push(toDate);
+        memDate.push('start_date <= ?');               queryParams.push(toDate);
+        vetDate.push('visit_date <= ?');               queryParams.push(toDate);
+      }
+      const txWhere  = txDate.length  ? ' AND ' + txDate.join(' AND ')  : '';
+      const memWhere = memDate.length ? ' AND ' + memDate.join(' AND ') : '';
+      const vetWhere = vetDate.length ? ' AND ' + vetDate.join(' AND ') : '';
+
+      queryStr = `
+        WITH transactions_earned AS (
+          SELECT
+            'earned' AS flow_type,
+            CASE WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop' ELSE 'FoodStand' END AS source_type,
+            'Store Sales' AS category,
+            COUNT(DISTINCT t.transaction_id) AS record_count,
+            SUM(t.total_amount) AS total_amount
+          FROM \`Transaction\` t
+          WHERE (t.gift_shop_id IS NOT NULL OR t.food_stand_id IS NOT NULL)${txWhere}
+          GROUP BY CASE WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop' ELSE 'FoodStand' END
+        ),
+        memberships_earned AS (
+          SELECT
+            'earned' AS flow_type,
+            'Memberships' AS source_type,
+            'Membership Sales' AS category,
+            COUNT(*) AS record_count,
+            SUM(price) AS total_amount
+          FROM CustomerMembership
+          WHERE 1=1${memWhere}
+        ),
+        tickets_earned AS (
+          SELECT
+            'earned' AS flow_type,
+            'Tickets' AS source_type,
+            'Admission Tickets' AS category,
+            COUNT(*) AS record_count,
+            SUM(price) AS total_amount
+          FROM Ticket
+        ),
+        vet_expenses AS (
+          SELECT
+            'expense' AS flow_type,
+            'VetCosts' AS source_type,
+            'Veterinary Care' AS category,
+            COUNT(*) AS record_count,
+            SUM(COALESCE(cost, 0)) AS total_amount
+          FROM VetRecord
+          WHERE 1=1${vetWhere}
+        )
+        SELECT * FROM transactions_earned
+        UNION ALL SELECT * FROM memberships_earned
+        UNION ALL SELECT * FROM tickets_earned
+        UNION ALL SELECT * FROM vet_expenses
         LIMIT 500
       `;
     } else {

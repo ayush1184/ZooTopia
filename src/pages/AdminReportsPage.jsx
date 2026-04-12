@@ -44,9 +44,16 @@ const COLUMN_LABELS = {
     events_count: 'Events',
     total_responsibilities: 'Total Workload',
   },
+  financial_summary: {
+    flow_type: 'Type',
+    source_type: 'Source',
+    category: 'Category',
+    record_count: 'Count',
+    total_amount: 'Total Amount',
+  },
 }
 
-const CURRENCY_COLS = new Set(['total_vet_spend', 'total_revenue', 'top_product_revenue'])
+const CURRENCY_COLS = new Set(['total_vet_spend', 'total_revenue', 'top_product_revenue', 'total_amount'])
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -159,13 +166,14 @@ function exportCsv(reportId, columns, rows, columnTypes) {
 
 // ─── Dynamic context line ─────────────────────────────────────────────────────
 
-function buildContextLine(reportId, rows, visibleRows, quickFilters, search, sort, revenueDateFrom, revenueDateTo) {
+function buildContextLine(reportId, rows, visibleRows, quickFilters, search, sort, revenueDateFrom, revenueDateTo, venueTypeFilter) {
   const total = rows.length
   const shown = visibleRows.length
   const subjectSingular = {
     animal_health_summary: 'animal',
     revenue_breakdown_by_venue: 'venue',
     worker_workload: 'worker',
+    financial_summary: 'category',
   }[reportId] ?? 'record'
   const subject = shown === 1 ? subjectSingular : `${subjectSingular}s`
   const parts = []
@@ -183,9 +191,9 @@ function buildContextLine(reportId, rows, visibleRows, quickFilters, search, sor
   }
 
   if (reportId === 'revenue_breakdown_by_venue') {
-    const { venueType, minRevenue } = quickFilters
-    if (venueType === 'GiftShop') parts.push('Gift Shops only')
-    else if (venueType === 'FoodStand') parts.push('Food Stands only')
+    const { minRevenue } = quickFilters
+    if (venueTypeFilter === 'GiftShop') parts.push('Gift Shops only')
+    else if (venueTypeFilter === 'FoodStand') parts.push('Food Stands only')
     if (minRevenue && Number(minRevenue) > 0) parts.push(`revenue over ${formatCurrency(Number(minRevenue))}`)
     if (revenueDateFrom && revenueDateTo)
       parts.push(`${formatHumanDate(revenueDateFrom)} – ${formatHumanDate(revenueDateTo)}`)
@@ -197,6 +205,13 @@ function buildContextLine(reportId, rows, visibleRows, quickFilters, search, sor
     const { role, minWorkload } = quickFilters
     if (role && role !== 'all') parts.push(`${role} role only`)
     if (minWorkload && Number(minWorkload) > 0) parts.push(`workload over ${minWorkload}`)
+  }
+
+  if (reportId === 'financial_summary') {
+    if (revenueDateFrom && revenueDateTo)
+      parts.push(`${formatHumanDate(revenueDateFrom)} – ${formatHumanDate(revenueDateTo)}`)
+    else if (revenueDateFrom) parts.push(`from ${formatHumanDate(revenueDateFrom)}`)
+    else if (revenueDateTo) parts.push(`up to ${formatHumanDate(revenueDateTo)}`)
   }
 
   if (search.trim()) parts.push(`matching "${search.trim()}"`)
@@ -228,6 +243,12 @@ const EMPTY_REPORT_KPIS = {
     { label: 'Avg Workload', value: '0.0' },
     { label: 'Busiest Worker', value: '—' },
     { label: 'Peak Workload', value: '—' },
+  ],
+  financial_summary: () => [
+    { label: 'Total Earned', value: formatCurrency(0) },
+    { label: 'Total Expenses', value: formatCurrency(0) },
+    { label: 'Net Revenue', value: formatCurrency(0) },
+    { label: 'Earned Sources', value: '0' },
   ],
 }
 
@@ -284,10 +305,42 @@ function computeKpis(reportId, visibleRows) {
     ]
   }
 
+  if (reportId === 'financial_summary') {
+    const earned = visibleRows
+      .filter((r) => r.flow_type === 'earned')
+      .reduce((s, r) => s + (Number(r.total_amount) || 0), 0)
+    const expenses = visibleRows
+      .filter((r) => r.flow_type === 'expense')
+      .reduce((s, r) => s + (Number(r.total_amount) || 0), 0)
+    const net = earned - expenses
+    const earnedSources = new Set(
+      visibleRows.filter((r) => r.flow_type === 'earned').map((r) => r.source_type)
+    ).size
+    return [
+      { label: 'Total Earned', value: formatCurrency(earned) },
+      { label: 'Total Expenses', value: formatCurrency(expenses) },
+      { label: 'Net Revenue', value: formatCurrency(net), warn: net < 0 },
+      { label: 'Earned Sources', value: String(earnedSources) },
+    ]
+  }
+
   return []
 }
 
 // ─── Sub-components ───────────────────────────────────────────────────────────
+
+function FlowTypeBadge({ value }) {
+  const isExpense = String(value ?? '').toLowerCase() === 'expense'
+  return (
+    <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold ${
+      isExpense
+        ? 'bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-300'
+        : 'bg-green-100 text-green-800 dark:bg-green-900/40 dark:text-green-300'
+    }`}>
+      {isExpense ? 'Expense' : 'Earned'}
+    </span>
+  )
+}
 
 function HealthStatusBadge({ value }) {
   const v = String(value ?? '').toLowerCase()
@@ -309,6 +362,7 @@ function RenderCell({ col, value, type, maxWorkload }) {
     return <span className="text-muted-foreground/50 italic text-xs">—</span>
 
   if (col === 'health_status') return <HealthStatusBadge value={value} />
+  if (col === 'flow_type') return <FlowTypeBadge value={value} />
 
   if (CURRENCY_COLS.has(col))
     return <span className="font-mono tabular-nums">{formatCurrency(value)}</span>
@@ -378,7 +432,7 @@ function KpiCards({ reportId, visibleRows }) {
 }
 
 // Quick filter bars — purpose-built per report
-function QuickFilters({ reportId, rows, quickFilters, onChange, revenueDateFrom, revenueDateTo, onRevenueDateChange }) {
+function QuickFilters({ reportId, rows, quickFilters, onChange, revenueDateFrom, revenueDateTo, onRevenueDateChange, venueTypeFilter, onVenueTypeChange }) {
   // Known statuses always shown; any extra DB values appended so nothing is hidden
   const uniqueHealthStatuses = useMemo(() => {
     const fromData = rows.map((r) => r.health_status).filter(Boolean)
@@ -480,7 +534,7 @@ function QuickFilters({ reportId, rows, quickFilters, onChange, revenueDateFrom,
   }
 
   if (reportId === 'revenue_breakdown_by_venue') {
-    const activeType = quickFilters.venueType || 'all'
+    const activeType = venueTypeFilter || 'all'
     return (
       <div className="flex flex-wrap gap-4 items-end">
         <div>
@@ -490,7 +544,7 @@ function QuickFilters({ reportId, rows, quickFilters, onChange, revenueDateFrom,
               <button
                 key={val}
                 type="button"
-                onClick={() => set('venueType', val)}
+                onClick={() => onVenueTypeChange(val)}
                 className={`px-3 py-2 font-heading font-semibold transition-colors ${
                   activeType === val
                     ? 'bg-primary text-primary-foreground'
@@ -570,6 +624,32 @@ function QuickFilters({ reportId, rows, quickFilters, onChange, revenueDateFrom,
     )
   }
 
+  if (reportId === 'financial_summary') {
+    return (
+      <div className="flex flex-wrap gap-4 items-end">
+        <div>
+          <label className="block text-xs font-medium text-muted-foreground mb-1">Date Range</label>
+          <div className="flex items-center gap-2">
+            <input
+              type="date"
+              value={revenueDateFrom}
+              onChange={(e) => onRevenueDateChange('from', e.target.value)}
+              className="px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
+            />
+            <span className="text-xs text-muted-foreground">to</span>
+            <input
+              type="date"
+              value={revenueDateTo}
+              min={revenueDateFrom || undefined}
+              onChange={(e) => onRevenueDateChange('to', e.target.value)}
+              className="px-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm"
+            />
+          </div>
+        </div>
+      </div>
+    )
+  }
+
   return null
 }
 
@@ -638,19 +718,28 @@ export default function AdminReportsPage() {
   const [revenueDateFrom, setRevenueDateFrom] = useState('')
   const [revenueDateTo, setRevenueDateTo] = useState('')
 
+  // Venue type filter — server-side query param for revenue report
+  const [venueTypeFilter, setVenueTypeFilter] = useState('all')
+
   const [openRow, setOpenRow] = useState(null)
 
-  // The full API URL for the current report — changing dates re-triggers the fetch
+  // The full API URL for the current report — changing any server-side filter re-triggers the fetch
   const reportApiUrl = useMemo(() => {
     if (!selectedReportId) return null
-    if (selectedReportId === 'revenue_breakdown_by_venue' && (revenueDateFrom || revenueDateTo)) {
+    const needsParams =
+      (selectedReportId === 'revenue_breakdown_by_venue' &&
+        (revenueDateFrom || revenueDateTo || venueTypeFilter !== 'all')) ||
+      (selectedReportId === 'financial_summary' && (revenueDateFrom || revenueDateTo))
+    if (needsParams) {
       const params = new URLSearchParams()
       if (revenueDateFrom) params.set('from', revenueDateFrom)
       if (revenueDateTo) params.set('to', revenueDateTo)
+      if (selectedReportId === 'revenue_breakdown_by_venue' && venueTypeFilter !== 'all')
+        params.set('venue_type', venueTypeFilter)
       return `/api/admin/reports/${selectedReportId}?${params.toString()}`
     }
     return `/api/admin/reports/${selectedReportId}`
-  }, [selectedReportId, revenueDateFrom, revenueDateTo])
+  }, [selectedReportId, revenueDateFrom, revenueDateTo, venueTypeFilter])
 
   useEffect(() => {
     let cancelled = false
@@ -696,6 +785,7 @@ export default function AdminReportsPage() {
     setSort({ col: null, dir: 'asc' })
     setRevenueDateFrom('')
     setRevenueDateTo('')
+    setVenueTypeFilter('all')
   }, [selectedReportId])
 
   // Fetch report data — re-runs whenever the API URL changes (covers date filter changes)
@@ -775,10 +865,7 @@ export default function AdminReportsPage() {
     }
 
     if (selectedReportId === 'revenue_breakdown_by_venue') {
-      const { venueType, minRevenue } = quickFilters
-      if (venueType && venueType !== 'all') {
-        result = result.filter((r) => r.venue_type === venueType)
-      }
+      const { minRevenue } = quickFilters
       if (minRevenue && Number(minRevenue) > 0) {
         result = result.filter((r) => Number(r.total_revenue) >= Number(minRevenue))
       }
@@ -825,13 +912,14 @@ export default function AdminReportsPage() {
   const hasActiveFilters = useMemo(() => {
     if (search.trim()) return true
     if (revenueDateFrom || revenueDateTo) return true
+    if (venueTypeFilter && venueTypeFilter !== 'all') return true
     return Object.entries(quickFilters).some(([k, v]) => {
       if (!v) return false
-      if (['venueType', 'healthStatus', 'role', 'enclosure'].includes(k) && v === 'all') return false
+      if (['healthStatus', 'role', 'enclosure'].includes(k) && v === 'all') return false
       if (['minRevenue', 'minWorkload'].includes(k) && Number(v) <= 0) return false
       return true
     })
-  }, [search, quickFilters, revenueDateFrom, revenueDateTo])
+  }, [search, quickFilters, revenueDateFrom, revenueDateTo, venueTypeFilter])
 
   const contextLine = useMemo(
     () =>
@@ -845,6 +933,7 @@ export default function AdminReportsPage() {
             sort,
             revenueDateFrom,
             revenueDateTo,
+            venueTypeFilter,
           )
         : null,
     [
@@ -857,6 +946,7 @@ export default function AdminReportsPage() {
       sort,
       revenueDateFrom,
       revenueDateTo,
+      venueTypeFilter,
     ],
   )
 
@@ -871,6 +961,7 @@ export default function AdminReportsPage() {
     setSort({ col: null, dir: 'asc' })
     setRevenueDateFrom('')
     setRevenueDateTo('')
+    setVenueTypeFilter('all')
   }
 
   function toggleSort(col) {
@@ -965,7 +1056,7 @@ export default function AdminReportsPage() {
             </div>
           )}
           <div className="mt-4 pt-4 border-t border-border text-xs text-muted-foreground">
-            Data is loaded from database views (up to 500 rows per report).
+            Data is loaded on demand (up to 500 rows per report).
           </div>
         </aside>
 
@@ -1039,6 +1130,8 @@ export default function AdminReportsPage() {
                         revenueDateFrom={revenueDateFrom}
                         revenueDateTo={revenueDateTo}
                         onRevenueDateChange={handleRevenueDateChange}
+                        venueTypeFilter={venueTypeFilter}
+                        onVenueTypeChange={setVenueTypeFilter}
                       />
                       {hasActiveFilters && (
                         <button
@@ -1095,9 +1188,9 @@ export default function AdminReportsPage() {
                             >
                               {rows.length > 0
                                 ? 'No rows match your filters.'
-                                : selectedReportId === 'revenue_breakdown_by_venue'
+                                : (selectedReportId === 'revenue_breakdown_by_venue' || selectedReportId === 'financial_summary')
                                     && (revenueDateFrom || revenueDateTo)
-                                  ? 'No transactions for the selected date range or filters.'
+                                  ? 'No data found for the selected date range.'
                                   : 'No rows returned for this report.'}
                             </td>
                           </tr>
@@ -1125,6 +1218,11 @@ export default function AdminReportsPage() {
                     </table>
                   </div>
 
+                  {selectedReportId === 'financial_summary' && (revenueDateFrom || revenueDateTo) && (
+                    <p className="mt-3 text-xs text-amber-600 dark:text-amber-400">
+                      Note: Admission ticket totals are not filtered by date (no purchase date is stored for tickets).
+                    </p>
+                  )}
                   <div className="mt-3 text-xs text-muted-foreground">
                     Click a row to view full details. Export CSV respects current filters.
                   </div>
