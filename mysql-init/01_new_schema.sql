@@ -193,6 +193,9 @@ CREATE TABLE Ticket (
     price           DECIMAL(10,2)   NOT NULL,
     valid_days      INT             NOT NULL,
     description     TEXT,
+    visit_date      DATE            NOT NULL,
+    date_bought     DATE            NOT NULL,
+    date_expired    DATE            NOT NULL,
     CONSTRAINT fk_ticket_customer
         FOREIGN KEY (customer_id) REFERENCES Customer(customer_id)
         ON UPDATE CASCADE ON DELETE CASCADE

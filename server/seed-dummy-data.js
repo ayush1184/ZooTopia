@@ -639,10 +639,24 @@ async function seed() {
       const age = ticketAges[i % ticketAges.length];
       const price = Number((18.99 + i * 3.5).toFixed(2));
       const valid_days = i % 2 === 0 ? 7 : 30;
+      const bought = new Date(now.getTime() - (i + 1) * 3 * 24 * 60 * 60 * 1000);
+      const date_bought = `${bought.getFullYear()}-${pad2(bought.getMonth() + 1)}-${pad2(bought.getDate())}`;
+      const expires = new Date(bought);
+      expires.setDate(expires.getDate() + Math.max(valid_days, 1) - 1);
+      const date_expired = `${expires.getFullYear()}-${pad2(expires.getMonth() + 1)}-${pad2(expires.getDate())}`;
       await conn.execute(
-        `INSERT INTO Ticket (customer_id, age, price, valid_days, description)
-         VALUES (?, ?, ?, ?, ?)`,
-        [customer_id, age, price, valid_days, ticketDescriptions[i % ticketDescriptions.length]],
+        `INSERT INTO Ticket (customer_id, age, price, valid_days, description, visit_date, date_bought, date_expired)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          customer_id,
+          age,
+          price,
+          valid_days,
+          ticketDescriptions[i % ticketDescriptions.length],
+          date_bought,
+          date_bought,
+          date_expired,
+        ],
       );
     }
 

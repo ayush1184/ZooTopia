@@ -85,6 +85,33 @@ function fmtDate(d) {
   return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
 }
 
+/** Today as YYYY-MM-DD in the server process local timezone (for ticket visit_date validation). */
+function todayYmdLocal() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  return `${y}-${mo}-${da}`;
+}
+
+/** Accepts YYYY-MM-DD only; returns normalized string or null if invalid calendar date. */
+function parseYmdDateString(raw) {
+  const m = String(raw ?? '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const da = Number(m[3]);
+  const dt = new Date(y, mo - 1, da);
+  if (
+    dt.getFullYear() !== y ||
+    dt.getMonth() !== mo - 1 ||
+    dt.getDate() !== da
+  ) {
+    return null;
+  }
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
 async function hashPassword(password) {
   return bcrypt.hash(password, SALT_ROUNDS);
 }
@@ -1265,7 +1292,7 @@ async function listCustomerTickets(req) {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
-      `SELECT ticket_id, age, price, valid_days, description
+      `SELECT ticket_id, age, price, valid_days, description, visit_date, date_bought, date_expired
        FROM Ticket
        WHERE customer_id = ?
        ORDER BY ticket_id DESC`,
@@ -1274,6 +1301,9 @@ async function listCustomerTickets(req) {
     const formatted = (rows || []).map((r) => ({
       ...r,
       price: r.price != null ? Number(r.price) : null,
+      visit_date: fmtDate(r.visit_date),
+      date_bought: fmtDate(r.date_bought),
+      date_expired: fmtDate(r.date_expired),
     }));
     return { data: formatted, status: 200 };
   } catch (err) {
@@ -1297,9 +1327,17 @@ async function purchaseTickets(req) {
     return { data: { error: 'Invalid JSON' }, status: 400 };
   }
 
-  const { items } = body || {};
+  const { items, visit_date: visitDateRaw } = body || {};
   if (!Array.isArray(items) || items.length === 0) {
     return { data: { error: 'items must be a non-empty array' }, status: 400 };
+  }
+
+  const visitDateStr = parseYmdDateString(visitDateRaw);
+  if (!visitDateStr) {
+    return { data: { error: 'visit_date is required (YYYY-MM-DD)' }, status: 400 };
+  }
+  if (visitDateStr < todayYmdLocal()) {
+    return { data: { error: 'visit_date cannot be in the past' }, status: 400 };
   }
 
   const normalized = [];
@@ -1340,16 +1378,22 @@ async function purchaseTickets(req) {
       const t = byId.get(ticket_type_id);
       const basePrice = t.price != null ? Number(t.price) : 0;
       const paidPrice = applyDiscountFraction(basePrice, ticketDiscount);
+      const vdRaw = t.valid_days != null ? Number(t.valid_days) : 0;
+      const vdForWindow = Number.isFinite(vdRaw) && vdRaw > 0 ? Math.floor(vdRaw) : 1;
+      const expiryOffsetDays = vdForWindow - 1;
       for (let i = 0; i < quantity; i++) {
         await conn.execute(
-          `INSERT INTO Ticket (customer_id, age, price, valid_days, description)
-           VALUES (?, ?, ?, ?, ?)`,
+          `INSERT INTO Ticket (customer_id, age, price, valid_days, description, visit_date, date_bought, date_expired)
+           VALUES (?, ?, ?, ?, ?, ?, CURDATE(), DATE_ADD(?, INTERVAL ? DAY))`,
           [
             session.customer_id,
             t.name,
             paidPrice,
             t.valid_days != null ? Number(t.valid_days) : 0,
             t.description ?? null,
+            visitDateStr,
+            visitDateStr,
+            expiryOffsetDays,
           ],
         );
         inserted += 1;

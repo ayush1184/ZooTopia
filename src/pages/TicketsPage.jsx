@@ -9,17 +9,9 @@ import { loadTicketCart, saveTicketCart } from '../ticketCart'
 
 const MAX_QTY = 99
 
-function isExcludedApiTicket(t) {
-  const name = String(t?.age_group ?? '').toLowerCase()
-  if (/standard\s+entry/.test(name)) return true
-  if (/family\s+pass/.test(name)) return true
-  if (/annual\s+member/.test(name)) return true
-  return false
-}
-
 /**
- * Shown when /api/tickets fails or before API rows; ids must match mysql-init default ticket_type rows.
- * Purchases use these numeric ids — they insert into Ticket like any other ticket_type.
+ * Shown only when /api/tickets fails (network or 5xx). Successful responses use the database list as-is.
+ * IDs here align with default rows in mysql-init after a fresh DB init.
  */
 const FALLBACK_TICKETS = [
   {
@@ -50,6 +42,14 @@ function formatPriceUsd(value) {
   const n = Number(value)
   if (Number.isNaN(n)) return String(value)
   return n.toLocaleString(undefined, { style: 'currency', currency: 'USD' })
+}
+
+function todayYmdLocal() {
+  const d = new Date()
+  const y = d.getFullYear()
+  const mo = String(d.getMonth() + 1).padStart(2, '0')
+  const da = String(d.getDate()).padStart(2, '0')
+  return `${y}-${mo}-${da}`
 }
 
 function buildCartLines(cart, ticketById, ticketDiscountFraction = 0) {
@@ -118,6 +118,8 @@ export default function TicketsPage() {
   const cartSectionRef = useRef(null)
   /** Bottom toast after checkout: success | error */
   const [toast, setToast] = useState(null)
+  /** First day of visit for tickets issued at checkout (YYYY-MM-DD) */
+  const [visitDate, setVisitDate] = useState(todayYmdLocal)
 
   const customerId = user?.customer_id != null ? user.customer_id : null
   const canCart = customerId != null
@@ -159,11 +161,9 @@ export default function TicketsPage() {
   }, [])
 
   const displayTickets = useMemo(() => {
-    const api = tickets.filter((t) => !isExcludedApiTicket(t))
-    const seen = new Set(api.map((t) => String(t.ticket_id)))
-    const fallback = FALLBACK_TICKETS.filter((f) => !seen.has(String(f.ticket_id)))
-    return [...fallback, ...api]
-  }, [tickets])
+    if (fetchError) return FALLBACK_TICKETS
+    return tickets
+  }, [fetchError, tickets])
 
   const ticketById = useMemo(() => {
     const m = new Map()
@@ -286,13 +286,18 @@ export default function TicketsPage() {
         setToast({ kind: 'error', message: 'Sign in as a customer to purchase these tickets online.' })
         return
       }
+      const vd = String(visitDate || '').trim()
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(vd) || vd < todayYmdLocal()) {
+        setToast({ kind: 'error', message: 'Choose a valid visit date (today or later).' })
+        return
+      }
       setCheckoutBusy(true)
       try {
         const res = await fetch(apiUrl('/api/purchase/tickets'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ items }),
+          body: JSON.stringify({ items, visit_date: vd }),
         })
         const data = await res.json().catch(() => ({}))
         if (!res.ok) {
@@ -559,6 +564,21 @@ export default function TicketsPage() {
                     <span> — database tickets are issued when you check out.</span>
                   )}
                 </p>
+                {customerId != null && purchaseItemsFromQuantities(quantities).length > 0 && (
+                  <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+                    <label htmlFor="ticket-visit-date" className="text-sm font-medium text-foreground shrink-0">
+                      Visit date
+                    </label>
+                    <input
+                      id="ticket-visit-date"
+                      type="date"
+                      min={todayYmdLocal()}
+                      value={visitDate}
+                      onChange={(e) => setVisitDate(e.target.value)}
+                      className="max-w-[12rem] rounded-sm border border-border bg-background px-3 py-2 text-sm text-foreground focus:ring-2 focus:ring-ring focus:border-transparent"
+                    />
+                  </div>
+                )}
                 <button
                   type="button"
                   className="inline-flex h-9 w-full sm:w-auto items-center justify-center rounded-sm border border-primary bg-primary px-4 text-sm font-medium text-primary-foreground hover:bg-primary/90 disabled:opacity-50"

@@ -25,6 +25,14 @@ function formatPriceUsd(value) {
   return n.toLocaleString(undefined, { style: 'currency', currency: 'USD' })
 }
 
+function todayYmdLocal() {
+  const d = new Date()
+  const y = d.getFullYear()
+  const mo = String(d.getMonth() + 1).padStart(2, '0')
+  const da = String(d.getDate()).padStart(2, '0')
+  return `${y}-${mo}-${da}`
+}
+
 export default function TicketDetailPage() {
   const { id } = useParams()
   const [ticket, setTicket] = useState(null)
@@ -35,6 +43,7 @@ export default function TicketDetailPage() {
   const [checkoutBusy, setCheckoutBusy] = useState(false)
   const [checkoutError, setCheckoutError] = useState(null)
   const [checkoutSuccess, setCheckoutSuccess] = useState(false)
+  const [visitDate, setVisitDate] = useState(todayYmdLocal)
 
   const customerId = user?.customer_id != null ? user.customer_id : null
   const memberDiscounts = useMembershipDiscounts(customerId != null)
@@ -176,11 +185,17 @@ export default function TicketDetailPage() {
         setCheckoutBusy(false)
         return
       }
+      const vd = String(visitDate || '').trim()
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(vd) || vd < todayYmdLocal()) {
+        setCheckoutError('Choose a valid visit date (today or later).')
+        setCheckoutBusy(false)
+        return
+      }
       const res = await fetch(apiUrl('/api/purchase/tickets'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
-        body: JSON.stringify({ items }),
+        body: JSON.stringify({ items, visit_date: vd }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
@@ -402,12 +417,25 @@ export default function TicketDetailPage() {
                 .
               </p>
             )}
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+              <label htmlFor="ticket-detail-visit-date" className="text-sm font-medium text-foreground shrink-0">
+                Visit date
+              </label>
+              <input
+                id="ticket-detail-visit-date"
+                type="date"
+                min={todayYmdLocal()}
+                value={visitDate}
+                onChange={(e) => setVisitDate(e.target.value)}
+                className="max-w-[12rem] rounded-sm border border-border bg-background px-3 py-2 text-sm text-foreground focus:ring-2 focus:ring-ring focus:border-transparent"
+              />
+            </div>
           </div>
           <button
             type="button"
             onClick={handleCheckout}
             disabled={checkoutBusy}
-            className="font-heading text-sm font-semibold tracking-wider px-6 py-3 rounded-sm bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50"
+            className="font-heading text-sm font-semibold tracking-wider px-6 py-3 rounded-sm bg-primary text-primary-foreground hover:opacity-90 disabled:opacity-50 self-start sm:self-center"
           >
             {checkoutBusy ? 'Processing…' : 'Check out'}
           </button>

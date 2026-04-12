@@ -554,6 +554,15 @@ export default function SettingsPage() {
                           ? `${t.valid_days} day${Number(t.valid_days) === 1 ? '' : 's'}`
                           : '—'}
                       </p>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        Visit date: {formatDateDisplay(t.visit_date)}
+                      </p>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        Purchased: {formatDateDisplay(t.date_bought)}
+                      </p>
+                      <p className="text-sm text-muted-foreground mt-1">
+                        Valid through: {formatDateDisplay(t.date_expired)}
+                      </p>
                       {t.description?.trim() ? (
                         <p className="text-sm text-foreground/90 mt-2 whitespace-pre-wrap">{t.description}</p>
                       ) : null}
