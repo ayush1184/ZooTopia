@@ -21,13 +21,6 @@ function formatDateTime(dateStr) {
   }
 }
 
-function formatAdditionalCost(value) {
-  if (value == null || value === '') return null
-  const n = Number(value)
-  if (Number.isNaN(n)) return String(value)
-  return n.toLocaleString(undefined, { style: 'currency', currency: 'USD' })
-}
-
 export default function EventDetailPage() {
   const { id: eventId } = useParams()
   const [event, setEvent] = useState(null)
@@ -133,8 +126,6 @@ export default function EventDetailPage() {
             label="Duration"
             value={event.duration_minutes != null ? `${event.duration_minutes} min` : null}
           />
-          <Field label="Max capacity" value={event.max_capacity != null ? String(event.max_capacity) : null} />
-          <Field label="Additional cost" value={formatAdditionalCost(event.additional_cost)} />
         </dl>
       </section>
     </div>

@@ -12,13 +12,6 @@ function formatDateTime(dateStr) {
   }
 }
 
-function formatAdditionalCost(value) {
-  if (value == null || value === '') return null
-  const n = Number(value)
-  if (Number.isNaN(n)) return String(value)
-  return n.toLocaleString(undefined, { style: 'currency', currency: 'USD' })
-}
-
 export default function EventsPage() {
   const [events, setEvents] = useState([])
   const [loading, setLoading] = useState(true)
@@ -111,13 +104,6 @@ export default function EventsPage() {
                     <p className="mt-1.5 text-xs text-foreground/80">
                       Duration:{' '}
                       <span>{ev.duration_minutes != null ? `${ev.duration_minutes} min` : '—'}</span>
-                    </p>
-                    <p className="mt-1.5 text-xs text-foreground/80">
-                      Max capacity: <span>{ev.max_capacity != null ? ev.max_capacity : '—'}</span>
-                    </p>
-                    <p className="mt-1.5 text-xs text-foreground/80">
-                      Additional cost:{' '}
-                      <span>{formatAdditionalCost(ev.additional_cost) ?? '—'}</span>
                     </p>
                   </div>
                 </div>
