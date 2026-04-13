@@ -42,7 +42,7 @@ export default function TicketDetailPage() {
   const [quantities, setQuantities] = useState({})
   const [checkoutBusy, setCheckoutBusy] = useState(false)
   const [checkoutError, setCheckoutError] = useState(null)
-  const [checkoutSuccess, setCheckoutSuccess] = useState(false)
+  const [toast, setToast] = useState(null)
   const [visitDate, setVisitDate] = useState(todayYmdLocal)
 
   const customerId = user?.customer_id != null ? user.customer_id : null
@@ -100,6 +100,12 @@ export default function TicketDetailPage() {
     }
     return n
   }, [quantities])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 5500)
+    return () => clearTimeout(t)
+  }, [toast])
 
   /** Need prices for all cart lines — fetch list for subtotal when cart has multiple types */
   const [priceList, setPriceList] = useState([])
@@ -172,7 +178,7 @@ export default function TicketDetailPage() {
   async function handleCheckout() {
     if (customerId == null || cartLineCount === 0) return
     setCheckoutError(null)
-    setCheckoutSuccess(false)
+    setToast(null)
     setCheckoutBusy(true)
     try {
       const items = Object.entries(quantities)
@@ -205,7 +211,7 @@ export default function TicketDetailPage() {
       }
       setQuantities({})
       saveTicketCart(customerId, {})
-      setCheckoutSuccess(true)
+      setToast({ kind: 'success', message: 'Purchase successful. View your tickets in Account settings.' })
     } catch {
       setCheckoutError('Unable to reach server.')
     } finally {
@@ -276,19 +282,6 @@ export default function TicketDetailPage() {
             </span>
           </div>
         )}
-
-      {checkoutSuccess && (
-        <div
-          className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
-          role="status"
-        >
-          Purchase complete. View your tickets in{' '}
-          <Link to="/settings" className="font-semibold underline">
-            Account settings
-          </Link>
-          .
-        </div>
-      )}
 
       {checkoutError && (
         <p className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 text-sm" role="alert">
@@ -439,6 +432,22 @@ export default function TicketDetailPage() {
           >
             {checkoutBusy ? 'Processing…' : 'Check out'}
           </button>
+        </div>
+      )}
+
+      {toast && toast.kind === 'success' && (
+        <div
+          className="fixed bottom-6 left-1/2 z-[100] w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-950 shadow-lg animate-fade-in"
+          role="status"
+          aria-live="polite"
+        >
+          <p>
+            Purchase successful. View your tickets in{' '}
+            <Link to="/settings" className="font-semibold underline text-emerald-900">
+              Account settings
+            </Link>
+            .
+          </p>
         </div>
       )}
     </div>
