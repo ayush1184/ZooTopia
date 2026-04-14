@@ -29,6 +29,14 @@ export default function EnclosureDetailPage() {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [user, setUser] = useState(() => {
+    try {
+      const s = localStorage.getItem('zootopia_user')
+      return s ? JSON.parse(s) : null
+    } catch {
+      return null
+    }
+  })
 
   useEffect(() => {
     if (!id) return
@@ -47,6 +55,7 @@ export default function EnclosureDetailPage() {
 
         if (!res.ok) {
           const body = await res.json().catch(() => ({}))
+          console.log('Enclosure error:', body)
           setError(body.error || 'Failed to load enclosure')
           setData(null)
           return
@@ -140,7 +149,9 @@ export default function EnclosureDetailPage() {
           <Field label="Capacity" value={`${enclosure.current_occupancy ?? 0} / ${enclosure.capacity ?? '—'}`} />
           <Field label="Current occupancy" value={enclosure.current_occupancy ?? 0} />
           <Field label="Zone" value={enclosure.location_zone} />
-          <Field label="Maintenance cost" value={enclosure.maintenance_cost != null ? `$${enclosure.maintenance_cost}` : null} />
+          {user && user.role !== 'customer' && (
+            <Field label="Maintenance cost" value={enclosure.maintenance_cost != null ? `$${enclosure.maintenance_cost}` : null} />
+          )}
         </dl>
       </section>
 
@@ -175,9 +186,11 @@ export default function EnclosureDetailPage() {
                           </span>
                         ) : null}
                       </div>
+                      {user && user.role !== 'customer' && (
                       <div className="mt-2 text-xs text-foreground/80">
                         {a.health_status ?? '—'}
                       </div>
+                      )}
                     </div>
                   </div>
                 </Link>

@@ -1,13 +1,23 @@
 import { useState, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { PawPrint, MapPin, Search } from 'lucide-react'
+import { PawPrint, MapPin, Search, User } from 'lucide-react'
 import { apiUrl } from '../apiBase'
+
 
 export default function AnimalsPage() {
   const [animals, setAnimals] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
   const [search, setSearch] = useState('')
+  const [user, setUser] = useState(() => {
+    try {
+      const s = localStorage.getItem('zootopia_user')
+      return s ? JSON.parse(s) : null
+    } catch {
+      return null
+    }
+  })
+  console.log('user role:', user?.role)
 
   const filteredAnimals = useMemo(() => {
     const q = search.trim().toLowerCase()
@@ -131,7 +141,8 @@ export default function AnimalsPage() {
                           <MapPin className="w-3.5 h-3.5 shrink-0" />
                           <span>{a.enclosure_name}</span>
                         </div>
-                        {a.health_status && (
+          
+                        {a.health_status && user?.role !== 'customer' && user && (
                           <p className="mt-1.5 text-xs text-foreground/80">
                             Health: <span className="capitalize">{a.health_status}</span>
                           </p>

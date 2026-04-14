@@ -15,6 +15,7 @@ function getInitials(username) {
   return username.slice(0, 2).toUpperCase()
 }
 
+
 const navLinks = [
   {
     label: 'Visit',
@@ -488,6 +489,37 @@ export default function Header() {
   const avatarRef = useRef(null)
   const settingsMenuItems = getSettingsMenuItems(user)
 
+  const [unreadCount, setUnreadCount] = useState(0)
+
+  useEffect(() => {
+  if (!user || user.role !== 'vet') return
+  fetch(apiUrl('/api/worker/notifications'), { credentials: 'include' })
+    .then(r => r.ok ? r.json() : [])
+    .then(data => {
+      const unread = Array.isArray(data) ? data.filter(n => !n.is_read) : []
+      // Count unique animals instead of raw notifications
+      const uniqueAnimals = new Set(unread.map(n => n.animal_id)).size
+      setUnreadCount(uniqueAnimals)
+      if (uniqueAnimals > 0) setShowBanner(true)
+      else setShowBanner(false)
+    })
+    .catch(() => {})
+}, [user])
+
+  const [showBanner, setShowBanner] = useState(false)
+
+  useEffect(() => {
+    if (!user || user.role !== 'vet') return
+    fetch(apiUrl('/api/worker/notifications'), { credentials: 'include' })
+      .then(r => r.ok ? r.json() : [])
+      .then(data => {
+        const unread = Array.isArray(data) ? data.filter(n => !n.is_read).length : 0
+        setUnreadCount(unread)
+        if (unread > 0) setShowBanner(true)
+      })
+      .catch(() => {})
+  }, [user])
+
   useEffect(() => {
     if (user) localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user))
     else localStorage.removeItem(USER_STORAGE_KEY)
@@ -558,6 +590,49 @@ export default function Header() {
 
   return (
     <header className="sticky top-0 z-50 bg-card shadow-md">
+      {showBanner && (
+  <div className="fixed top-4 right-4 z-[200] max-w-sm w-full bg-red-600 text-white rounded-lg shadow-xl p-4 flex items-start gap-3 animate-in slide-in-from-top">
+    <Bell size={20} className="shrink-0 mt-0.5" />
+    <div className="flex-1 min-w-0">
+      <p className="font-heading font-semibold text-sm">
+        {unreadCount} Urgent Sick Report{unreadCount !== 1 ? 's' : ''}
+      </p>
+      <p className="text-xs text-red-100 mt-0.5">Animals need your attention. Mark 'Read' to dismiss</p>
+      <button
+        type="button"
+        onClick={() => navigate('/vet-dashboard')}
+        className="mt-2 text-xs font-semibold underline hover:no-underline"
+      >
+        View sick reports →
+      </button>
+    </div>
+    <button
+      type="button"
+      onClick={async () => {
+        setShowBanner(false)
+        try {
+          const res = await fetch(apiUrl('/api/worker/notifications'), { credentials: 'include' })
+          const data = await res.json()
+          if (Array.isArray(data)) {
+            await Promise.all(
+              data
+                .filter(n => !n.is_read)
+                .map(n => fetch(apiUrl(`/api/worker/notifications/${n.notification_id}/read`), {
+                  method: 'PUT',
+                  credentials: 'include'
+                }))
+            )
+          }
+          setUnreadCount(0)
+              } catch {}
+            }}
+            className="shrink-0 p-1 hover:bg-red-500 rounded"
+            aria-label="Dismiss"
+          >
+            Read
+          </button>
+        </div>
+      )}
       <div className="h-16 lg:h-20 max-w-7xl mx-auto px-4 flex items-center justify-between">
         <a href="/" className="header-logo flex items-center gap-3">
           <div

@@ -46,6 +46,14 @@ export default function AnimalDetailPage() {
   const [animal, setAnimal] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [user, setUser] = useState(() => {
+    try {
+      const s = localStorage.getItem('zootopia_user')
+      return s ? JSON.parse(s) : null
+    } catch {
+      return null
+    }
+  })
 
   const [me, setMe] = useState(null)
   const [meLoading, setMeLoading] = useState(true)
@@ -330,7 +338,9 @@ export default function AnimalDetailPage() {
         <dl className="flex flex-col gap-4">
           <Field label="Birth date" value={formatDate(animal.birth_date)} />
           <Field label="Sex" value={animal.sex} />
-          <Field label="Health status" value={animal.health_status} />
+          {user && user.role !== 'customer' && (
+            <Field label="Health status" value={animal.health_status} />
+          )}
           <Field label="Weight" value={animal.weight != null ? `${animal.weight} kg` : null} />
         </dl>
       </section>
