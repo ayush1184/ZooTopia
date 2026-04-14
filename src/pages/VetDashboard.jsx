@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ChevronDown, ChevronUp, Plus, Trash2, Edit2, X, Check } from 'lucide-react'
 import { apiUrl } from '../apiBase'
+import Swal from 'sweetalert2'
 
 const HEALTH_STATUS_COLORS = {
   healthy: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300',
@@ -233,6 +234,16 @@ function AnimalRow({ animal, onHealthUpdated }) {
   }
 
   async function deleteRecord(id) {
+    const confirmed = await Swal.fire({
+      title: 'Are you sure you want to delete this record?',
+      text: "You won't be able to revert this!",
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#30d64174',
+      cancelButtonColor: '#d33',
+      confirmButtonText: 'Delete'
+    })
+    if(!confirmed) return
     setDeletingId(id)
     try {
       await fetch(apiUrl(`/api/vet/records/${id}`), { method: 'DELETE', credentials: 'include' })
@@ -507,6 +518,16 @@ function FeedingSchedulesTab() {
   }
 
   async function deleteSchedule(id) {
+    const confirmed = await Swal.fire({
+      title: 'Are you sure you want to delete this feeding schedule?',
+      text: "You won't be able to revert this!",
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#30d64174',
+      cancelButtonColor: '#d33',
+      confirmButtonText: 'Delete'
+    })
+    if (!confirmed) return
     setDeletingId(id)
     try {
       await fetch(apiUrl(`/api/vet/feeding-schedules/${id}`), { method: 'DELETE', credentials: 'include' })
@@ -747,8 +768,14 @@ function SickReportsTab() {
 
 export default function VetDashboard() {
   const [tab, setTab] = useState('animals')
+  const [searchParams] = useSearchParams()
   const [profile, setProfile] = useState(null)
   const [authError, setAuthError] = useState(false)
+
+  useEffect(() => {
+    const t = searchParams.get('tab')
+    if (t) setTab(t)
+  }, [searchParams])
 
   useEffect(() => {
     fetch(apiUrl('/api/me'), { credentials: 'include' })

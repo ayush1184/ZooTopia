@@ -600,7 +600,7 @@ export default function Header() {
       <p className="text-xs text-red-100 mt-0.5">Animals need your attention. Mark 'Read' to dismiss</p>
       <button
         type="button"
-        onClick={() => navigate('/vet-dashboard')}
+        onClick={() => navigate('/vet-dashboard?tab=sickReports')}
         className="mt-2 text-xs font-semibold underline hover:no-underline"
       >
         View sick reports →
