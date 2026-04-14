@@ -49,7 +49,14 @@ function App() {
           <Route path="/donate" element={<Navigate to="/support" replace />} />
           <Route path="/contact" element={<Navigate to="/visit#contact" replace />} />
           <Route path="/membership" element={<MembershipPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/settings" element={<SettingsPage section="index" />} />
+          <Route path="/settings-profile" element={<SettingsPage section="profile" />} />
+          <Route path="/settings-tickets" element={<SettingsPage section="tickets" />} />
+          <Route path="/settings-membership" element={<SettingsPage section="membership" />} />
+          <Route path="/settings-transactions" element={<SettingsPage section="transactions" />} />
+          <Route path="/settings-health" element={<SettingsPage section="health" />} />
+          <Route path="/settings-notifications" element={<SettingsPage section="notifications" />} />
+          <Route path="/settings-danger-zone" element={<Navigate to="/settings-profile" replace />} />
           <Route path="/animals" element={<AnimalsPage />} />
           <Route path="/animals/:id" element={<AnimalDetailPage />} />
           <Route path="/enclosures" element={<EnclosuresPage />} />

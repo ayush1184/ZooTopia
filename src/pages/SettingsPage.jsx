@@ -46,7 +46,22 @@ function Field({ label, value }) {
   )
 }
 
-export default function SettingsPage() {
+const SECTION_ROUTES = {
+  profile: '/settings-profile',
+  tickets: '/settings-tickets',
+  membership: '/settings-membership',
+  transactions: '/settings-transactions',
+  health: '/settings-health',
+  notifications: '/settings-notifications',
+}
+
+function getDefaultSection(profile) {
+  if (profile?.type === 'customer') return 'profile'
+  if (profile?.type === 'worker') return 'profile'
+  return 'profile'
+}
+
+export default function SettingsPage({ section = 'index' }) {
   const navigate = useNavigate()
   const [profile, setProfile] = useState(null)
   const [loading, setLoading] = useState(true)
@@ -346,6 +361,46 @@ export default function SettingsPage() {
     }
   }
 
+  const isCustomer = profile?.type === 'customer'
+  const isWorker = profile?.type === 'worker'
+  const isRegularWorker = isWorker && String(profile.role ?? '').toLowerCase() === 'worker'
+  const defaultSection = getDefaultSection(profile)
+  const allowedSections = new Set(['profile'])
+  if (isCustomer) {
+    allowedSections.add('tickets')
+    allowedSections.add('membership')
+  }
+  if (isWorker) {
+    allowedSections.add('transactions')
+  }
+  if (isRegularWorker) {
+    allowedSections.add('health')
+    allowedSections.add('notifications')
+  }
+
+  const effectiveSection = section === 'index' ? defaultSection : section
+  const sectionAllowed = allowedSections.has(effectiveSection)
+
+  useEffect(() => {
+    if (loading || unauthorized || !profile) return
+    if (section === 'index') {
+      navigate(SECTION_ROUTES[defaultSection], { replace: true })
+      return
+    }
+    if (!sectionAllowed) {
+      navigate(SECTION_ROUTES[defaultSection], { replace: true })
+    }
+  }, [defaultSection, loading, navigate, profile, section, sectionAllowed, unauthorized])
+
+  if (section === 'index' || !sectionAllowed) {
+    return (
+      <div className="max-w-2xl mx-auto px-4 py-12 flex justify-center">
+        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
+        <span className="sr-only">Loading section…</span>
+      </div>
+    )
+  }
+
   if (loading) {
     return (
       <div className="max-w-2xl mx-auto px-4 py-12 flex justify-center">
@@ -372,13 +427,22 @@ export default function SettingsPage() {
     )
   }
 
-  const isCustomer = profile.type === 'customer'
+  const sectionTitles = {
+    profile: 'Profile',
+    tickets: 'Your tickets',
+    membership: 'Membership',
+    transactions: 'Your transactions',
+    health: 'Report sick animal',
+    notifications: 'Animal health notifications',
+  }
 
   return (
     <>
       <div className="max-w-2xl mx-auto px-4 py-8">
         <h1 className="font-heading text-2xl font-bold text-foreground mb-2">Account settings</h1>
-        <p className="text-muted-foreground capitalize">Account type: {profile.type}</p>
+        <p className="text-muted-foreground capitalize">
+          Account type: {profile.type} · Section: {sectionTitles[effectiveSection]}
+        </p>
         {String(profile.role ?? '').toLowerCase() === 'vet' && (
           <div className="mt-4">
             <Link
@@ -397,6 +461,7 @@ export default function SettingsPage() {
       </div>
 
       <div className="max-w-2xl mx-auto px-4 pb-8">
+        {effectiveSection === 'profile' && (
         <section className="bg-card border border-border rounded-lg p-6">
           <div className="flex items-center justify-between mb-4">
             <h2 className="font-heading text-lg font-semibold text-foreground">Profile</h2>
@@ -518,9 +583,59 @@ export default function SettingsPage() {
               )}
             </dl>
           )}
-        </section>
 
-        {isCustomer && (
+          {isCustomer && (
+            <section className="border-t border-border mt-6 pt-6">
+              <h3 className="font-heading text-lg font-semibold text-foreground mb-2">Danger zone</h3>
+              <p className="text-sm text-muted-foreground mb-4">
+                Permanently deactivate your account. This cannot be undone.
+              </p>
+
+              {deleteError && (
+                <p className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 text-sm" role="alert">
+                  {deleteError}
+                </p>
+              )}
+
+              {deleteConfirm ? (
+                <div className="flex flex-col gap-3">
+                  <p className="text-sm font-medium text-foreground">
+                    Are you sure? Your account will be deactivated and you will be signed out.
+                  </p>
+                  <div className="flex gap-3">
+                    <button
+                      type="button"
+                      onClick={handleDelete}
+                      disabled={deleting}
+                      className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm bg-red-600 text-white hover:bg-red-700 transition-colors disabled:opacity-60 disabled:pointer-events-none"
+                    >
+                      {deleting ? 'Deleting…' : 'Yes, delete my account'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setDeleteConfirm(false); setDeleteError(null) }}
+                      disabled={deleting}
+                      className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm border border-border text-foreground hover:bg-muted transition-colors disabled:opacity-60 disabled:pointer-events-none"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setDeleteConfirm(true)}
+                  className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm border border-red-300 text-red-600 hover:bg-red-50 transition-colors"
+                >
+                  Delete account
+                </button>
+              )}
+            </section>
+          )}
+        </section>
+        )}
+
+        {isCustomer && effectiveSection === 'tickets' && (
           <section className="bg-card border border-border rounded-lg p-6 mt-6">
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -574,20 +689,12 @@ export default function SettingsPage() {
           </section>
         )}
 
-        {isCustomer && (
+        {isCustomer && effectiveSection === 'membership' && (
           <section className="bg-card border border-border rounded-lg p-6 mt-6">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="font-heading text-lg font-semibold text-foreground mb-2">Membership</h2>
                 <p className="text-muted-foreground">Your current membership tier and benefits.</p>
-              </div>
-              <div className="shrink-0">
-                <Link
-                  to="/transactions"
-                  className="inline-flex items-center gap-2 text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
-                >
-                  View transactions
-                </Link>
               </div>
             </div>
 
@@ -628,7 +735,7 @@ export default function SettingsPage() {
           </section>
         )}
 
-        {!isCustomer && profile.type === 'worker' && (
+        {!isCustomer && profile.type === 'worker' && effectiveSection === 'transactions' && (
           <section className="bg-card border border-border rounded-lg p-6 mt-6">
             <div className="flex items-start justify-between gap-4">
               <div>
@@ -661,7 +768,7 @@ export default function SettingsPage() {
           </section>
         )}
 
-        {!isCustomer && profile.type === 'worker' && String(profile.role ?? '').toLowerCase() === 'worker' && (
+        {!isCustomer && profile.type === 'worker' && String(profile.role ?? '').toLowerCase() === 'worker' && effectiveSection === 'health' && (
           <>
             <section className="bg-card border border-border rounded-lg p-6 mt-6">
               <h2 className="font-heading text-lg font-semibold text-foreground mb-1">Report sick animal</h2>
@@ -715,100 +822,54 @@ export default function SettingsPage() {
               </form>
             </section>
 
-            <section className="bg-card border border-border rounded-lg p-6 mt-6">
-              <h2 className="font-heading text-lg font-semibold text-foreground mb-1">Animal health notifications</h2>
-              <p className="text-muted-foreground text-sm mb-4">
-                You will be notified here when an animal you reported has been treated and marked healthy.
-              </p>
-              {notificationsLoading ? (
-                <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                  <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
-                  Loading…
-                </div>
-              ) : notificationsError ? (
-                <p className="text-sm text-red-600">{notificationsError}</p>
-              ) : notifications.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No notifications yet.</p>
-              ) : (
-                <div className="flex flex-col gap-3">
-                  {notifications.map(n => (
-                    <div
-                      key={n.notification_id}
-                      className={`p-4 rounded-sm border ${n.is_read ? 'border-border bg-background' : 'border-primary/30 bg-primary/5'}`}
-                    >
-                      <div className="flex items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          {!n.is_read && (
-                            <span className="inline-block mb-1 text-xs font-semibold text-primary px-2 py-0.5 rounded-full bg-primary/10">New</span>
-                          )}
-                          <p className="text-sm text-foreground">{n.message}</p>
-                          <p className="text-xs text-muted-foreground mt-1">
-                            {n.created_at ? new Date(n.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '—'}
-                          </p>
-                        </div>
-                        {!n.is_read && (
-                          <button
-                            type="button"
-                            onClick={() => handleMarkRead(n.notification_id)}
-                            className="shrink-0 text-xs font-semibold text-primary hover:underline"
-                          >
-                            Mark read
-                          </button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
           </>
         )}
 
-        {isCustomer && (
+        {!isCustomer && profile.type === 'worker' && String(profile.role ?? '').toLowerCase() === 'worker' && effectiveSection === 'notifications' && (
           <section className="bg-card border border-border rounded-lg p-6 mt-6">
-            <h2 className="font-heading text-lg font-semibold text-foreground mb-2">Danger zone</h2>
-            <p className="text-sm text-muted-foreground mb-4">
-              Permanently deactivate your account. This cannot be undone.
+            <h2 className="font-heading text-lg font-semibold text-foreground mb-1">Animal health notifications</h2>
+            <p className="text-muted-foreground text-sm mb-4">
+              You will be notified here when an animal you reported has been treated and marked healthy.
             </p>
-
-            {deleteError && (
-              <p className="mb-4 px-3 py-2 rounded-sm bg-red-50 text-red-700 text-sm" role="alert">
-                {deleteError}
-              </p>
-            )}
-
-            {deleteConfirm ? (
-              <div className="flex flex-col gap-3">
-                <p className="text-sm font-medium text-foreground">
-                  Are you sure? Your account will be deactivated and you will be signed out.
-                </p>
-                <div className="flex gap-3">
-                  <button
-                    type="button"
-                    onClick={handleDelete}
-                    disabled={deleting}
-                    className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm bg-red-600 text-white hover:bg-red-700 transition-colors disabled:opacity-60 disabled:pointer-events-none"
-                  >
-                    {deleting ? 'Deleting…' : 'Yes, delete my account'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => { setDeleteConfirm(false); setDeleteError(null) }}
-                    disabled={deleting}
-                    className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm border border-border text-foreground hover:bg-muted transition-colors disabled:opacity-60 disabled:pointer-events-none"
-                  >
-                    Cancel
-                  </button>
-                </div>
+            {notificationsLoading ? (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
+                Loading…
               </div>
+            ) : notificationsError ? (
+              <p className="text-sm text-red-600">{notificationsError}</p>
+            ) : notifications.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No notifications yet.</p>
             ) : (
-              <button
-                type="button"
-                onClick={() => setDeleteConfirm(true)}
-                className="font-heading text-sm font-semibold tracking-wider px-5 py-2.5 rounded-sm border border-red-300 text-red-600 hover:bg-red-50 transition-colors"
-              >
-                Delete account
-              </button>
+              <div className="flex flex-col gap-3">
+                {notifications.map(n => (
+                  <div
+                    key={n.notification_id}
+                    className={`p-4 rounded-sm border ${n.is_read ? 'border-border bg-background' : 'border-primary/30 bg-primary/5'}`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        {!n.is_read && (
+                          <span className="inline-block mb-1 text-xs font-semibold text-primary px-2 py-0.5 rounded-full bg-primary/10">New</span>
+                        )}
+                        <p className="text-sm text-foreground">{n.message}</p>
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {n.created_at ? new Date(n.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' }) : '—'}
+                        </p>
+                      </div>
+                      {!n.is_read && (
+                        <button
+                          type="button"
+                          onClick={() => handleMarkRead(n.notification_id)}
+                          className="shrink-0 text-xs font-semibold text-primary hover:underline"
+                        >
+                          Mark read
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
           </section>
         )}

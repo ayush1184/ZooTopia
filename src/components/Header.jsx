@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
-import { Menu, X, LogOut, Settings, Stethoscope, BarChart3 } from 'lucide-react'
+import { Menu, X, LogOut, Stethoscope, BarChart3, User, Ticket, CreditCard, Receipt, HeartPulse, Bell } from 'lucide-react'
 import { apiUrl } from '../apiBase'
 
 const USER_STORAGE_KEY = 'zootopia_user'
@@ -54,6 +54,28 @@ const navLinks = [
     ],
   },
 ]
+
+function getSettingsMenuItems(user) {
+  if (!user) return []
+  const role = String(user.role ?? '').toLowerCase()
+  const isCustomer = user.customer_id != null || role === 'customer'
+  const isWorker = user.worker_id != null || ['worker', 'vet', 'admin'].includes(role)
+
+  const items = [{ label: 'Profile', href: '/settings-profile', icon: User }]
+  if (isCustomer) {
+    items.push({ label: 'Your Tickets', href: '/settings-tickets', icon: Ticket })
+    items.push({ label: 'Membership', href: '/settings-membership', icon: CreditCard })
+    items.push({ label: 'Your Transactions', href: '/transactions', icon: Receipt })
+  }
+  if (isWorker) {
+    items.push({ label: 'Your Transactions', href: '/settings-transactions', icon: Receipt })
+  }
+  if (isWorker && role === 'worker') {
+    items.push({ label: 'Report Sick Animal', href: '/settings-health', icon: HeartPulse })
+    items.push({ label: 'Health Notifications', href: '/settings-notifications', icon: Bell })
+  }
+  return items
+}
 
 function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
   const [userType, setUserType] = useState(null)
@@ -464,6 +486,7 @@ export default function Header() {
   })
   const [avatarOpen, setAvatarOpen] = useState(false)
   const avatarRef = useRef(null)
+  const settingsMenuItems = getSettingsMenuItems(user)
 
   useEffect(() => {
     if (user) localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user))
@@ -527,10 +550,10 @@ export default function Header() {
     navigate('/')
   }
 
-  function handleOpenSettings() {
+  function handleOpenSettings(href = '/settings-profile') {
     setAvatarOpen(false)
     setMobileOpen(false)
-    navigate('/settings')
+    navigate(href)
   }
 
   return (
@@ -591,14 +614,24 @@ export default function Header() {
                         <span>Admin Reports</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={handleOpenSettings}
-                      className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-foreground hover:bg-muted transition-colors"
-                    >
-                      <Settings size={16} className="shrink-0" aria-hidden />
-                      <span>Settings</span>
-                    </button>
+                    {settingsMenuItems.length > 0 && (
+                      <>
+                        <div className="px-4 pt-2 pb-1">
+                          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Settings sections</p>
+                        </div>
+                        {settingsMenuItems.map((item) => (
+                          <button
+                            key={item.href}
+                            type="button"
+                            onClick={() => handleOpenSettings(item.href)}
+                            className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-foreground hover:bg-muted transition-colors"
+                          >
+                            <item.icon size={16} className="shrink-0" aria-hidden />
+                            <span>{item.label}</span>
+                          </button>
+                        ))}
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={handleSignOut}
@@ -775,14 +808,24 @@ export default function Header() {
                       Admin Reports
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
-                    onClick={handleOpenSettings}
-                  >
-                    <Settings size={18} />
-                    Settings
-                  </button>
+                  {settingsMenuItems.length > 0 && (
+                    <div className="rounded-sm border border-border p-2">
+                      <p className="px-2 pb-1 text-[11px] uppercase tracking-wider text-muted-foreground">Settings sections</p>
+                      <div className="flex flex-col gap-1">
+                        {settingsMenuItems.map((item) => (
+                          <button
+                            key={item.href}
+                            type="button"
+                            className="font-heading text-sm font-semibold tracking-wider py-2 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
+                            onClick={() => handleOpenSettings(item.href)}
+                          >
+                            <item.icon size={18} />
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
