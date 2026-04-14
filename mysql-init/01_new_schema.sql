@@ -379,11 +379,23 @@ CREATE TRIGGER trg_sick_report_auto_status
 AFTER INSERT ON SickReport
 FOR EACH ROW
 BEGIN
+  -- Update animal health status to Sick
   UPDATE Animal
-  SET    health_status = 'Sick'
-  WHERE  animal_id = NEW.animal_id
-    AND  is_active  = 1
-    AND  health_status NOT IN ('Sick', 'Under observation', 'Injured');
+  SET health_status = 'Sick'
+  WHERE animal_id = NEW.animal_id
+    AND is_active = 1
+    AND health_status NOT IN ('Sick', 'Under observation', 'Injured');
+
+  -- Send notification to all active vets
+  INSERT INTO WorkerNotification (worker_id, animal_id, sick_report_id, message)
+  SELECT w.worker_id,
+         NEW.animal_id,
+         NEW.sick_report_id,
+         CONCAT('URGENT: Animal "', a.name, '" has been reported sick.')
+  FROM Worker w
+  JOIN Animal a ON a.animal_id = NEW.animal_id
+  WHERE w.is_active = 1
+    AND w.role = 'vet';
 END$$
 
 -- Trigger 2: When a vet marks an animal as Healthy, notify every zookeeper who filed

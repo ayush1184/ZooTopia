@@ -17,7 +17,6 @@ export default function AnimalsPage() {
       return null
     }
   })
-  console.log('user role:', user?.role)
 
   const filteredAnimals = useMemo(() => {
     const q = search.trim().toLowerCase()
