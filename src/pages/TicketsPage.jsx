@@ -311,7 +311,7 @@ export default function TicketsPage() {
         })
         setToast({
           kind: 'success',
-          message: 'Purchase complete. View your tickets in Account settings.',
+          message: 'Purchase complete. View your tickets!',
           linkSettings: true,
         })
       } catch {
@@ -611,9 +611,9 @@ export default function TicketsPage() {
         >
           {toast.kind === 'success' && toast.linkSettings ? (
             <p>
-              Purchase complete. View your tickets in{' '}
-              <Link to="/settings" className="font-semibold underline text-emerald-900">
-                Account settings
+              Purchase complete. View {' '}
+              <Link to="/settings-tickets" className="font-semibold underline text-emerald-900">
+                your tickets!
               </Link>
               .
             </p>

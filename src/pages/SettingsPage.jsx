@@ -429,9 +429,9 @@ export default function SettingsPage({ section = 'index' }) {
 
   const sectionTitles = {
     profile: 'Profile',
-    tickets: 'Your tickets',
+    tickets: 'Your Tickets',
     membership: 'Membership',
-    transactions: 'Your transactions',
+    transactions: 'Your Transactions',
     health: 'Report sick animal',
     notifications: 'Animal health notifications',
   }
@@ -439,10 +439,10 @@ export default function SettingsPage({ section = 'index' }) {
   return (
     <>
       <div className="max-w-2xl mx-auto px-4 py-8">
-        <h1 className="font-heading text-2xl font-bold text-foreground mb-2">Account settings</h1>
-        <p className="text-muted-foreground capitalize">
+        <h1 className="font-heading text-2xl font-bold text-foreground mb-2">{sectionTitles[effectiveSection]}</h1>
+        {/* <p className="text-muted-foreground capitalize">
           Account type: {profile.type} · Section: {sectionTitles[effectiveSection]}
-        </p>
+        </p>*/}
         {String(profile.role ?? '').toLowerCase() === 'vet' && (
           <div className="mt-4">
             <Link
@@ -636,7 +636,7 @@ export default function SettingsPage({ section = 'index' }) {
         )}
 
         {isCustomer && effectiveSection === 'tickets' && (
-          <section className="bg-card border border-border rounded-lg p-6 mt-6">
+          <section className="bg-card border border-border rounded-lg p-6 mt-0">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="font-heading text-lg font-semibold text-foreground mb-2">Your tickets</h2>
@@ -690,7 +690,7 @@ export default function SettingsPage({ section = 'index' }) {
         )}
 
         {isCustomer && effectiveSection === 'membership' && (
-          <section className="bg-card border border-border rounded-lg p-6 mt-6">
+          <section className="bg-card border border-border rounded-lg p-6 mt-0">
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="font-heading text-lg font-semibold text-foreground mb-2">Membership</h2>

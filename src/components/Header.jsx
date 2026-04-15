@@ -490,6 +490,21 @@ export default function Header() {
   const settingsMenuItems = getSettingsMenuItems(user)
 
   const [unreadCount, setUnreadCount] = useState(0)
+  const [customerNotifCount, setCustomerNotifCount] = useState(0)
+  const [showCustomerBanner, setShowCustomerBanner] = useState(false)
+
+  useEffect(() => {
+    if (!user || user.role !== 'customer') return
+    fetch(apiUrl('/api/my-notifications'), { credentials: 'include' })
+      .then(r => r.ok ? r.json() : [])
+      .then(data => {
+        const unread = Array.isArray(data) ? data.filter(n => !n.is_read).length : 0
+        setCustomerNotifCount(unread)
+        if (unread > 0) setShowCustomerBanner(true)
+      })
+      .catch(() => {})
+  }, [user])
+
 
   useEffect(() => {
   if (!user || user.role !== 'vet') return
@@ -627,6 +642,49 @@ export default function Header() {
               } catch {}
             }}
             className="shrink-0 p-1 hover:bg-red-500 rounded"
+            aria-label="Dismiss"
+          >
+            Read
+          </button>
+        </div>
+      )}
+      {showCustomerBanner && (
+        <div className="fixed top-4 right-4 z-[200] max-w-sm w-full bg-orange-500 text-white rounded-lg shadow-xl p-4 flex items-start gap-3">
+          <Bell size={20} className="shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="font-heading font-semibold text-sm">
+              {customerNotifCount} Membership Notification{customerNotifCount !== 1 ? 's' : ''}
+            </p>
+            <p className="text-xs text-orange-100 mt-0.5">Your membership is expiring soon!</p>
+            <button
+              type="button"
+              onClick={() => navigate('/settings-membership')}
+              className="mt-2 text-xs font-semibold underline hover:no-underline"
+            >
+              View membership →
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              setShowCustomerBanner(false)
+              try {
+                const res = await fetch(apiUrl('/api/my-notifications'), { credentials: 'include' })
+                const data = await res.json()
+                if (Array.isArray(data)) {
+                  await Promise.all(
+                    data
+                      .filter(n => !n.is_read)
+                      .map(n => fetch(apiUrl(`/api/my-notifications/${n.notification_id}/read`), {
+                        method: 'PUT',
+                        credentials: 'include'
+                      }))
+                  )
+                }
+                setCustomerNotifCount(0)
+              } catch {}
+            }}
+            className="shrink-0 p-1 hover:bg-orange-400 rounded"
             aria-label="Dismiss"
           >
             Read

@@ -21,7 +21,29 @@ DROP TABLE IF EXISTS species;
 DROP TABLE IF EXISTS ticket_type;
 DROP TABLE IF EXISTS zookeeper_assignment;
 
+/*
 -- Drop tables that are being recreated with the new schema
+--DROP TABLE IF EXISTS VetRecord;
+--DROP TABLE IF EXISTS FeedingSchedule;
+--DROP TABLE IF EXISTS Ticket;
+--DROP TABLE IF EXISTS CustomerMembership;
+DROP TABLE IF EXISTS `TransactionItem`;
+DROP TABLE IF EXISTS `Transaction`;
+DROP TABLE IF EXISTS Product;
+DROP TABLE IF EXISTS Event;
+DROP TABLE IF EXISTS UserAccount;
+DROP TABLE IF EXISTS Animal;
+DROP TABLE IF EXISTS Worker;
+DROP TABLE IF EXISTS Customer;
+DROP TABLE IF EXISTS GiftShop;
+DROP TABLE IF EXISTS FoodStand;
+DROP TABLE IF EXISTS Enclosure;
+*/
+
+-- Drop tables that are being recreated with the new schema
+DROP TABLE IF EXISTS CustomerNotification;
+DROP TABLE IF EXISTS WorkerNotification;
+DROP TABLE IF EXISTS SickReport;
 DROP TABLE IF EXISTS VetRecord;
 DROP TABLE IF EXISTS FeedingSchedule;
 DROP TABLE IF EXISTS Ticket;
@@ -37,6 +59,7 @@ DROP TABLE IF EXISTS Customer;
 DROP TABLE IF EXISTS GiftShop;
 DROP TABLE IF EXISTS FoodStand;
 DROP TABLE IF EXISTS Enclosure;
+
 
 -- Also drop any legacy lowercase table names
 DROP TABLE IF EXISTS animal;
@@ -357,6 +380,17 @@ CREATE TABLE WorkerNotification (
         ON UPDATE CASCADE ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
+CREATE TABLE CustomerNotification (
+    notification_id INT AUTO_INCREMENT PRIMARY KEY,
+    customer_id     INT          NOT NULL,
+    message         TEXT         NOT NULL,
+    is_read         TINYINT(1)   NOT NULL DEFAULT 0,
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_custnotif_customer
+        FOREIGN KEY (customer_id) REFERENCES Customer(customer_id)
+        ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;
+
 -- =========================
 -- Triggers
 -- =========================
@@ -368,6 +402,8 @@ DROP TRIGGER IF EXISTS trg_after_animal_insert;
 DROP TRIGGER IF EXISTS trg_after_animal_delete;
 DROP TRIGGER IF EXISTS trg_sick_report_auto_status;
 DROP TRIGGER IF EXISTS trg_animal_healthy_notify;
+DROP TRIGGER IF EXISTS trg_membership_expiry_notification;
+
 
 DELIMITER $$
 
@@ -432,8 +468,41 @@ BEGIN
   END IF;
 END$$
 
-DELIMITER ;
 
+
+--trigger 3: Membership expiry notification: When a new membership is purchased, calculate the expiry date and schedule a notification 7 days before expiry to remind the customer.
+
+CREATE TRIGGER trg_membership_expiry_notification
+AFTER INSERT ON CustomerMembership
+FOR EACH ROW
+BEGIN
+  DECLARE v_duration INT;
+  DECLARE v_end_date DATE;
+  DECLARE v_notify_date DATE;
+
+  SELECT duration_months INTO v_duration
+  FROM membership_type
+  WHERE name = NEW.membership_tier
+  AND is_active = 1
+  LIMIT 1;
+
+  IF v_duration IS NOT NULL AND v_duration > 0 THEN
+    SET v_end_date = DATE_ADD(NEW.start_date, INTERVAL v_duration MONTH);
+    SET v_notify_date = DATE_SUB(v_end_date, INTERVAL 7 DAY);
+
+    IF v_notify_date >= CURDATE() THEN
+      INSERT INTO CustomerNotification (customer_id, message, is_read, created_at)
+      VALUES (
+        NEW.customer_id,
+        CONCAT('Your ', NEW.membership_tier, ' membership expires on ', v_end_date, '. Renew to keep your benefits!'),
+        0,
+        v_notify_date
+      );
+    END IF;
+  END IF;
+END$$
+
+DELIMITER ;
 
 -- =========================
 -- Reports (Views)

@@ -471,6 +471,17 @@ const server = http.createServer(async (req, res) => {
     }
     return;
   }
+  if (url.pathname === '/api/my-notifications' && req.method === 'GET') {
+    const response = await listCustomerNotifications(req)
+    jsonResponse(req, res, response.data, response.status)
+    return
+  }
+  const notifReadMatch = url.pathname.match(/^\/api\/my-notifications\/(\d+)\/read$/)
+  if (notifReadMatch && req.method === 'PUT') {
+    const response = await markCustomerNotificationRead(req, Number(notifReadMatch[1]))
+    jsonResponse(req, res, response.data, response.status)
+    return
+  }
   jsonResponse(req, res, { error: 'Not found' }, 404);
   } catch (err) {
     console.error('Unhandled request error:', err);
@@ -1746,6 +1757,52 @@ async function workerReportSick(req) {
     return { data: { error: 'Failed to submit sick report' }, status: 500 };
   } finally {
     conn?.release();
+  }
+}
+
+async function listCustomerNotifications(req) {
+  const session = getSession(req)
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 }
+  }
+  const conn = await pool.getConnection()
+  try {
+    const today = new Date().toISOString().slice(0, 10)
+    const [rows] = await conn.execute(
+      `SELECT notification_id, message, is_read, created_at
+       FROM CustomerNotification
+       WHERE customer_id = ?
+       AND DATE(created_at) <= ?
+       ORDER BY created_at DESC`,
+      [session.customer_id, today]
+    )
+    return { data: rows, status: 200 }
+  } catch (err) {
+    console.error('listCustomerNotifications:', err)
+    return { data: { error: 'Failed to load notifications' }, status: 500 }
+  } finally {
+    conn?.release()
+  }
+}
+
+async function markCustomerNotificationRead(req, notificationId) {
+  const session = getSession(req)
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 }
+  }
+  const conn = await pool.getConnection()
+  try {
+    const [r] = await conn.execute(
+      'UPDATE CustomerNotification SET is_read = 1 WHERE notification_id = ? AND customer_id = ?',
+      [notificationId, session.customer_id]
+    )
+    if (r.affectedRows === 0) return { data: { error: 'Notification not found' }, status: 404 }
+    return { data: { success: true }, status: 200 }
+  } catch (err) {
+    console.error('markCustomerNotificationRead:', err)
+    return { data: { error: 'Failed to update notification' }, status: 500 }
+  } finally {
+    conn?.release()
   }
 }
 
