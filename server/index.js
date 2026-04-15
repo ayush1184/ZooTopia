@@ -337,24 +337,24 @@ const server = http.createServer(async (req, res) => {
     return;
   }
   if (url.pathname === '/api/animals' && req.method === 'GET') {
-    const response = await listAnimals();
+    const response = await listAnimals(req);
     jsonResponse(req, res, response.data, response.status);
     return;
   }
   const animalsIdMatch = url.pathname.match(/^\/api\/animals\/(\d+)$/);
   if (animalsIdMatch && req.method === 'GET') {
-    const response = await getAnimal(Number(animalsIdMatch[1]));
+    const response = await getAnimal(req, Number(animalsIdMatch[1]));
     jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/enclosures' && req.method === 'GET') {
-    const response = await listEnclosures();
+    const response = await listEnclosures(req);
     jsonResponse(req, res, response.data, response.status);
     return;
   }
   const enclosureIdMatch = url.pathname.match(/^\/api\/enclosures\/(\d+)$/);
   if (enclosureIdMatch && req.method === 'GET') {
-    const response = await getEnclosure(Number(enclosureIdMatch[1]));
+    const response = await getEnclosure(req, Number(enclosureIdMatch[1]));
     jsonResponse(req, res, response.data, response.status);
     return;
   }
@@ -989,18 +989,43 @@ async function requireVet(req) {
   }
 }
 
-async function listAnimals() {
+/** Staff with UserAccount role `worker` (not vet/admin) — scoped to assigned enclosure for animal data. */
+function isPlainWorkerSession(session) {
+  if (!session?.worker_id) return false;
+  const r = String(session.role ?? '').trim().toLowerCase();
+  return r === 'worker';
+}
+
+async function getWorkerAssignedEnclosureIdConn(conn, workerId) {
+  const [wRows] = await conn.execute(
+    'SELECT enclosure_id FROM Worker WHERE worker_id = ? AND is_active = 1',
+    [workerId],
+  );
+  const raw = wRows[0]?.enclosure_id;
+  return raw != null ? Number(raw) : null;
+}
+
+async function listAnimals(req) {
+  const session = getSession(req);
   const conn = await pool.getConnection();
   try {
-    const [rows] = await conn.execute(
-      `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
+    let sql = `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
               a.common_name AS species_name, a.scientific_name,
               e.name AS enclosure_name, e.location_zone
        FROM Animal a
        JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
-       WHERE a.is_active = 1 AND e.is_active = 1
-       ORDER BY a.common_name, a.name`,
-    );
+       WHERE a.is_active = 1 AND e.is_active = 1`;
+    const params = [];
+    if (isPlainWorkerSession(session)) {
+      const encId = await getWorkerAssignedEnclosureIdConn(conn, session.worker_id);
+      if (encId == null) {
+        return { data: [], status: 200 };
+      }
+      sql += ' AND a.enclosure_id = ?';
+      params.push(encId);
+    }
+    sql += ' ORDER BY a.common_name, a.name';
+    const [rows] = await conn.execute(sql, params);
     return { data: rows, status: 200 };
   } catch (err) {
     console.error('listAnimals:', err);
@@ -1010,20 +1035,28 @@ async function listAnimals() {
   }
 }
 
-async function getAnimal(animalId) {
+async function getAnimal(req, animalId) {
+  const session = getSession(req);
   const conn = await pool.getConnection();
   try {
-    const [rows] = await conn.execute(
-      `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
+    let sql = `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
               a.enclosure_id,
               a.common_name AS species_name, a.scientific_name,
               NULL AS conservation_status, NULL AS diet_type,
               e.name AS enclosure_name, e.enclosure_type, e.location_zone, e.capacity
        FROM Animal a
        JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
-       WHERE a.animal_id = ? AND a.is_active = 1 AND e.is_active = 1`,
-      [animalId],
-    );
+       WHERE a.animal_id = ? AND a.is_active = 1 AND e.is_active = 1`;
+    const params = [animalId];
+    if (isPlainWorkerSession(session)) {
+      const encId = await getWorkerAssignedEnclosureIdConn(conn, session.worker_id);
+      if (encId == null) {
+        return { data: { error: 'Animal not found' }, status: 404 };
+      }
+      sql += ' AND a.enclosure_id = ?';
+      params.push(encId);
+    }
+    const [rows] = await conn.execute(sql, params);
     if (rows.length === 0) {
       return { data: { error: 'Animal not found' }, status: 404 };
     }
@@ -1036,15 +1069,24 @@ async function getAnimal(animalId) {
   }
 }
 
-async function listEnclosures() {
+async function listEnclosures(req) {
+  const session = getSession(req);
   const conn = await pool.getConnection();
   try {
-    const [rows] = await conn.execute(
-      `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone
+    let sql = `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone
        FROM Enclosure
-       WHERE is_active = 1
-       ORDER BY name`,
-    );
+       WHERE is_active = 1`;
+    const params = [];
+    if (isPlainWorkerSession(session)) {
+      const encId = await getWorkerAssignedEnclosureIdConn(conn, session.worker_id);
+      if (encId == null) {
+        return { data: [], status: 200 };
+      }
+      sql += ' AND enclosure_id = ?';
+      params.push(encId);
+    }
+    sql += ' ORDER BY name';
+    const [rows] = await conn.execute(sql, params);
     return { data: rows, status: 200 };
   } catch (err) {
     console.error('listEnclosures:', err);
@@ -1687,18 +1729,16 @@ async function workerListAnimals(req) {
       [session.worker_id],
     );
     const encId = wRows[0]?.enclosure_id;
-    let sql = `SELECT a.animal_id, a.name, a.common_name AS species_name, a.health_status,
+    if (encId == null) {
+      return { data: [], status: 200 };
+    }
+    const sql = `SELECT a.animal_id, a.name, a.common_name AS species_name, a.health_status,
               e.name AS enclosure_name
        FROM Animal a
        JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
-       WHERE a.is_active = 1 AND e.is_active = 1`;
-    const params = [];
-    if (encId != null) {
-      sql += ' AND a.enclosure_id = ?';
-      params.push(Number(encId));
-    }
-    sql += ' ORDER BY a.common_name, a.name';
-    const [rows] = await conn.execute(sql, params);
+       WHERE a.is_active = 1 AND e.is_active = 1 AND a.enclosure_id = ?
+       ORDER BY a.common_name, a.name`;
+    const [rows] = await conn.execute(sql, [Number(encId)]);
     return { data: rows, status: 200 };
   } catch (err) {
     console.error('workerListAnimals:', err);
@@ -1726,6 +1766,9 @@ async function workerReportSick(req) {
       return { data: { error: 'Unauthorized' }, status: 401 };
     }
     const assignedEnc = workerRows[0].enclosure_id;
+    if (assignedEnc == null) {
+      return { data: { error: 'Not assigned to an enclosure' }, status: 403 };
+    }
 
     const [animals] = await conn.execute(
       'SELECT animal_id, health_status, enclosure_id FROM Animal WHERE animal_id = ? AND is_active = 1',
@@ -1734,10 +1777,8 @@ async function workerReportSick(req) {
     if (!Array.isArray(animals) || animals.length === 0) {
       return { data: { error: 'Animal not found' }, status: 404 };
     }
-    if (assignedEnc != null) {
-      if (Number(animals[0].enclosure_id) !== Number(assignedEnc)) {
-        return { data: { error: 'Not your enclosure' }, status: 403 };
-      }
+    if (Number(animals[0].enclosure_id) !== Number(assignedEnc)) {
+      return { data: { error: 'Not your enclosure' }, status: 403 };
     }
     const [existing] = await conn.execute(
       `SELECT sick_report_id FROM SickReport WHERE animal_id = ? AND worker_id = ? AND status = 'pending'`,
@@ -1915,9 +1956,17 @@ async function handleWorker(req, url) {
   return { data: { error: 'Not found' }, status: 404 };
 }
 
-async function getEnclosure(enclosureId) {
+async function getEnclosure(req, enclosureId) {
+  const session = getSession(req);
   const conn = await pool.getConnection();
   try {
+    if (isPlainWorkerSession(session)) {
+      const assignedEnc = await getWorkerAssignedEnclosureIdConn(conn, session.worker_id);
+      if (assignedEnc == null || Number(enclosureId) !== assignedEnc) {
+        return { data: { error: 'Enclosure not found' }, status: 404 };
+      }
+    }
+
     const [enclosureRows] = await conn.execute(
       `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost
        FROM Enclosure
