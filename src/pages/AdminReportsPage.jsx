@@ -50,10 +50,25 @@ const COLUMN_LABELS = {
     category: 'Category',
     record_count: 'Count',
     total_amount: 'Total Amount',
+    product_id: 'Product ID',
+    product_name: 'Product',
+    product_category: 'Product type',
+    qty_sold: 'Qty sold',
+    product_revenue: 'Revenue',
+    line_revenue: 'Line total',
   },
 }
 
-const CURRENCY_COLS = new Set(['total_vet_spend', 'total_revenue', 'top_product_revenue', 'total_amount'])
+const CURRENCY_COLS = new Set([
+  'total_vet_spend',
+  'total_revenue',
+  'top_product_revenue',
+  'total_amount',
+  'product_revenue',
+  'line_revenue',
+  'product_price',
+  'price',
+])
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -653,39 +668,239 @@ function QuickFilters({ reportId, rows, quickFilters, onChange, revenueDateFrom,
   return null
 }
 
-function RowDetailsModal({ open, onClose, title, row, columns, columnTypes, reportId, maxWorkload }) {
+function DetailSectionTable({ section, reportId, maxWorkload }) {
+  const { columns, rows, title, truncated } = section
+  const expectedCount = section.expectedCount
+  const actualCount = section.actualCount
+  const colTypes = useMemo(() => {
+    const m = {}
+    for (const c of columns) m[c] = inferColumnType(rows, c)
+    return m
+  }, [columns, rows])
+
+  if (!rows?.length) {
+    return (
+      <div className="mb-6">
+        <h3 className="text-sm font-heading font-semibold text-foreground mb-1">{title}</h3>
+        {expectedCount != null && (
+          <p className="text-xs text-muted-foreground mb-1">
+            Summary row count: {expectedCount} — no matching records returned (check date filters or data).
+          </p>
+        )}
+        <p className="text-xs text-muted-foreground">No rows for this section.</p>
+      </div>
+    )
+  }
+
+  return (
+    <div className="mb-6 min-w-0">
+      <h3 className="text-sm font-heading font-semibold text-foreground mb-2">{title}</h3>
+      {expectedCount != null && actualCount != null && (
+        <p className="text-xs text-muted-foreground mb-2">
+          Records in this list: <span className="font-mono tabular-nums">{actualCount}</span>
+          {expectedCount !== actualCount ? (
+            <>
+              {' '}
+              (summary <span className="font-mono tabular-nums">{expectedCount}</span> — see truncation note if
+              capped)
+            </>
+          ) : (
+            <> (matches summary count)</>
+          )}
+        </p>
+      )}
+      <div className="overflow-x-auto border border-border rounded-sm">
+        <table className="min-w-full text-xs">
+          <thead className="bg-muted/40">
+            <tr>
+              {columns.map((c) => (
+                <th key={c} className="text-left px-2 py-1.5 font-semibold text-foreground whitespace-nowrap">
+                  {COLUMN_LABELS[reportId]?.[c] ?? toTitleCase(c)}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r, idx) => (
+              <tr key={idx} className="border-t border-border">
+                {columns.map((c) => (
+                  <td key={c} className="px-2 py-1.5 text-foreground/90 align-top">
+                    <RenderCell
+                      col={c}
+                      value={r?.[c]}
+                      type={colTypes[c] || 'text'}
+                      maxWorkload={maxWorkload}
+                    />
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {truncated && (
+        <p className="text-xs text-amber-600 dark:text-amber-400 mt-1">
+          List is capped; more rows may exist in the database.
+        </p>
+      )}
+    </div>
+  )
+}
+
+function RowDetailsModal({
+  open,
+  onClose,
+  title,
+  row,
+  columns,
+  columnTypes,
+  reportId,
+  maxWorkload,
+  revenueDateFrom,
+  revenueDateTo,
+  venueTypeFilter,
+}) {
+  const [details, setDetails] = useState(null)
+  const [detailsLoading, setDetailsLoading] = useState(false)
+  const [detailsError, setDetailsError] = useState(null)
+
+  useEffect(() => {
+    if (!open || !row || !reportId) {
+      setDetails(null)
+      setDetailsError(null)
+      setDetailsLoading(false)
+      return
+    }
+
+    let cancelled = false
+    async function loadDetails() {
+      setDetailsLoading(true)
+      setDetailsError(null)
+      setDetails(null)
+      try {
+        const context = {}
+        if (revenueDateFrom) context.from = revenueDateFrom
+        if (revenueDateTo) context.to = revenueDateTo
+        if (venueTypeFilter === 'GiftShop' || venueTypeFilter === 'FoodStand') {
+          context.venue_type = venueTypeFilter
+        }
+        const res = await api(`/api/admin/reports/${reportId}/row-details`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ row, context }),
+        })
+        const data = await res.json().catch(() => ({}))
+        if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`)
+        if (!cancelled) setDetails(data)
+      } catch (e) {
+        if (!cancelled) setDetailsError(e?.message || 'Failed to load details')
+      } finally {
+        if (!cancelled) setDetailsLoading(false)
+      }
+    }
+    loadDetails()
+    return () => {
+      cancelled = true
+    }
+  }, [open, row, reportId, revenueDateFrom, revenueDateTo, venueTypeFilter])
+
   if (!open) return null
+
   return (
     <div className="fixed inset-0 z-[100] flex items-center justify-center p-4" aria-modal="true" role="dialog">
       <div className="absolute inset-0 bg-black/50" onClick={onClose} aria-hidden="true" />
-      <div className="relative w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-lg bg-card shadow-xl border border-border p-6">
-        <div className="flex items-center justify-between mb-5">
-          <h2 className="font-heading text-lg font-bold text-foreground">{title}</h2>
+      <div className="relative w-full max-w-5xl max-h-[90vh] overflow-y-auto rounded-lg bg-card shadow-xl border border-border p-6">
+        <div className="flex items-center justify-between mb-2">
+          <div>
+            <h2 className="font-heading text-lg font-bold text-foreground">{title}</h2>
+            <p className="text-sm text-muted-foreground mt-1">
+              Underlying records — every table below is the raw data rolled up into this summary row.
+            </p>
+          </div>
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors"
+            className="p-2 rounded-sm text-muted-foreground hover:text-foreground hover:bg-muted transition-colors shrink-0"
             aria-label="Close"
           >
             <X size={18} />
           </button>
         </div>
-        <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4">
-          {columns.map((col) => {
-            const value = row?.[col]
-            const type = columnTypes[col] || 'text'
-            return (
-              <div key={col} className="flex flex-col gap-1 border-b border-border/50 pb-3">
-                <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
-                  {colLabel(reportId, col)}
-                </dt>
-                <dd className="text-sm text-foreground">
-                  <RenderCell col={col} value={value} type={type} maxWorkload={maxWorkload} />
-                </dd>
+
+        {detailsLoading && (
+          <div className="flex items-center gap-2 text-sm text-muted-foreground py-8">
+            <span
+              className="w-5 h-5 border-2 border-primary border-t-transparent rounded-full animate-spin"
+              aria-hidden
+            />
+            Loading all source rows from the database…
+          </div>
+        )}
+
+        {detailsError && (
+          <p className="text-sm text-red-600 dark:text-red-400 py-4">{detailsError}</p>
+        )}
+
+        {!detailsLoading && !detailsError && (
+          <>
+            {Array.isArray(details?.sections) && details.sections.length > 0 && (
+              <div className="mb-4 pb-4 border-b border-border">
+                <h3 className="font-heading text-base font-semibold text-foreground">All data behind this summary</h3>
+                <p className="text-xs text-muted-foreground mt-1">
+                  These are the individual database rows (not the aggregate line from the report grid).
+                </p>
               </div>
-            )
-          })}
-        </dl>
+            )}
+
+            {Array.isArray(details?.sections) &&
+              details.sections.map((section) => (
+                <DetailSectionTable
+                  key={section.id}
+                  section={section}
+                  reportId={reportId}
+                  maxWorkload={maxWorkload}
+                />
+              ))}
+          </>
+        )}
+
+        {!detailsLoading && details?.provenance && (
+          <div className="mt-6 p-4 rounded-lg border border-border bg-muted/20">
+            <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-1">
+              How this summary is built (provenance)
+            </p>
+            <p className="text-sm font-heading font-semibold text-foreground">{details.provenance.title}</p>
+            {details.provenance.viewOrQuery && (
+              <p className="text-xs font-mono text-muted-foreground mt-1">{details.provenance.viewOrQuery}</p>
+            )}
+            <p className="text-sm text-foreground/90 mt-2 leading-relaxed">{details.provenance.description}</p>
+          </div>
+        )}
+
+        <details className="mt-6 pt-4 border-t border-border">
+          <summary className="cursor-pointer text-sm font-heading font-semibold text-muted-foreground hover:text-foreground">
+            Report row totals (reference — same as the grid)
+          </summary>
+          <p className="text-xs text-muted-foreground mt-2 mb-3">
+            Optional: the aggregate line you clicked. The assignment is the underlying tables above.
+          </p>
+          <dl className="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-4 mt-2">
+            {columns.map((col) => {
+              const value = row?.[col]
+              const type = columnTypes[col] || 'text'
+              return (
+                <div key={col} className="flex flex-col gap-1 border-b border-border/50 pb-3">
+                  <dt className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">
+                    {colLabel(reportId, col)}
+                  </dt>
+                  <dd className="text-sm text-foreground">
+                    <RenderCell col={col} value={value} type={type} maxWorkload={maxWorkload} />
+                  </dd>
+                </div>
+              )
+            })}
+          </dl>
+        </details>
       </div>
     </div>
   )
@@ -1220,11 +1435,14 @@ export default function AdminReportsPage() {
 
                   {selectedReportId === 'financial_summary' && (revenueDateFrom || revenueDateTo) && (
                     <p className="mt-3 text-xs text-amber-600 dark:text-amber-400">
-                      Note: Admission ticket totals are not filtered by date (no purchase date is stored for tickets).
+                      Note: The ticket total in this summary includes all tickets; click a row and open details to list
+                      tickets filtered by purchase date (<code className="font-mono">date_bought</code>).
                     </p>
                   )}
                   <div className="mt-3 text-xs text-muted-foreground">
-                    Click a row to view full details. Export CSV respects current filters.
+                    Click a row to open every underlying record that builds that line (transactions, line items, vet
+                    visits, etc.); provenance and grid totals are secondary in the modal. Export CSV respects current
+                    filters.
                   </div>
                 </>
               )}
@@ -1242,6 +1460,9 @@ export default function AdminReportsPage() {
         columnTypes={columnTypes}
         reportId={selectedReportId}
         maxWorkload={maxWorkload}
+        revenueDateFrom={revenueDateFrom}
+        revenueDateTo={revenueDateTo}
+        venueTypeFilter={venueTypeFilter}
       />
     </div>
   )

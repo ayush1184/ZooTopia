@@ -2089,6 +2089,7 @@ async function handleAdmin(req, url) {
 
   const path = url.pathname;
   const method = req.method;
+  const reportRowDetailsMatch = path.match(/^\/api\/admin\/reports\/([a-z0-9_-]+)\/row-details$/);
   const reportIdMatch = path.match(/^\/api\/admin\/reports\/([a-z0-9_-]+)$/);
   const animalsIdMatch = path.match(/^\/api\/admin\/animals\/(\d+)$/);
   const speciesIdMatch = path.match(/^\/api\/admin\/species\/(\d+)$/);
@@ -2102,6 +2103,8 @@ async function handleAdmin(req, url) {
 
   if (path === '/api/admin/reports' && method === 'GET')
     return await adminListReports();
+  if (reportRowDetailsMatch && method === 'POST')
+    return await adminGetReportRowDetails(req, reportRowDetailsMatch[1]);
   if (reportIdMatch && method === 'GET')
     return await adminGetReport(reportIdMatch[1], url);
 
@@ -2449,6 +2452,595 @@ async function adminGetReport(reportId, url) {
   } catch (err) {
     console.error('adminGetReport:', err);
     return { data: { error: 'Failed to load report' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+const REPORT_ROW_DETAILS_LIMIT = 150;
+const REPORT_TX_LINE_ITEMS_LIMIT = 200;
+
+function parseReportRowContext(body) {
+  const ctx = body?.context ?? {};
+  const rawFrom = ctx.from ?? null;
+  const rawTo = ctx.to ?? null;
+  const hasFromParam = rawFrom != null && String(rawFrom).trim() !== '';
+  const hasToParam = rawTo != null && String(rawTo).trim() !== '';
+  const fromDate =
+    hasFromParam && isValidDateFormat(rawFrom) && isCalendarDateString(rawFrom) ? rawFrom : null;
+  const toDate = hasToParam && isValidDateFormat(rawTo) && isCalendarDateString(rawTo) ? rawTo : null;
+  const rawVenueType = ctx.venue_type ?? null;
+  const venueType = ['GiftShop', 'FoodStand'].includes(rawVenueType) ? rawVenueType : null;
+  return { fromDate, toDate, venueType };
+}
+
+function fmtDateTimeVal(d) {
+  if (!d) return null;
+  if (d instanceof Date) return d.toISOString().slice(0, 19).replace('T', ' ');
+  const s = String(d);
+  const m = s.match(/(\d{4}-\d{2}-\d{2})[T\s](\d{2}:\d{2}:\d{2})/);
+  if (m) return `${m[1]} ${m[2]}`;
+  return s;
+}
+
+async function adminGetReportRowDetails(req, reportId) {
+  const def = ADMIN_REPORTS.find((r) => r.id === reportId);
+  if (!def) return { data: { error: 'Unknown report' }, status: 404 };
+
+  const body = await readJsonBody(req);
+  if (!body || typeof body !== 'object') {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const row = body.row;
+  if (!row || typeof row !== 'object') {
+    return { data: { error: 'Missing row' }, status: 400 };
+  }
+
+  const { fromDate, toDate, venueType: ctxVenueType } = parseReportRowContext(body);
+  if (fromDate && toDate && fromDate > toDate) {
+    return { data: { error: 'Invalid date range' }, status: 400 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    let provenance = { title: def.label, viewOrQuery: '', description: '' };
+    const sections = [];
+
+    if (reportId === 'animal_health_summary') {
+      const animalId = Number(row.animal_id);
+      if (!Number.isFinite(animalId) || animalId <= 0) {
+        return { data: { error: 'Invalid animal_id' }, status: 400 };
+      }
+      provenance = {
+        title: 'Animal health summary',
+        viewOrQuery: 'v_animal_health_summary',
+        description:
+          'Each row combines Animal (identity and health_status), Enclosure (name), the latest VetRecord per animal (diagnosis, treatment, visit_date), and SUM(cost) from all VetRecord rows for total vet spend.',
+      };
+
+      const [animals] = await conn.execute(
+        `SELECT a.animal_id, a.name AS animal_name, a.common_name AS species, e.name AS enclosure_name, a.health_status
+         FROM Animal a
+         JOIN Enclosure e ON e.enclosure_id = a.enclosure_id
+         WHERE a.animal_id = ? AND a.is_active = 1`,
+        [animalId],
+      );
+
+      const [vetRows] = await conn.execute(
+        `SELECT vr.vet_record_id, vr.worker_id,
+                CONCAT(w.first_name, ' ', w.last_name) AS vet_worker_name,
+                vr.visit_date, vr.diagnosis, vr.treatment, vr.notes, vr.cost, vr.isUnderTreatment
+         FROM VetRecord vr
+         JOIN Worker w ON w.worker_id = vr.worker_id
+         WHERE vr.animal_id = ?
+         ORDER BY vr.visit_date DESC, vr.vet_record_id DESC
+         LIMIT ${REPORT_ROW_DETAILS_LIMIT}`,
+        [animalId],
+      );
+
+      sections.push({
+        id: 'animal_snapshot',
+        title: 'Animal and enclosure (tables: Animal, Enclosure)',
+        columns: ['animal_id', 'animal_name', 'species', 'enclosure_name', 'health_status'],
+        rows: (animals || []).map((r) => ({
+          ...r,
+          health_status: r.health_status ?? '',
+        })),
+        truncated: false,
+      });
+      sections.push({
+        id: 'vet_visits',
+        title: `All vet visits (table: VetRecord; join: Worker) — up to ${REPORT_ROW_DETAILS_LIMIT} rows`,
+        columns: [
+          'vet_record_id',
+          'worker_id',
+          'vet_worker_name',
+          'visit_date',
+          'diagnosis',
+          'treatment',
+          'notes',
+          'cost',
+          'isUnderTreatment',
+        ],
+        rows: (vetRows || []).map((r) => ({
+          ...r,
+          visit_date: fmtDate(r.visit_date),
+          cost: r.cost != null ? Number(r.cost) : null,
+        })),
+        truncated: vetRows.length >= REPORT_ROW_DETAILS_LIMIT,
+      });
+    } else if (reportId === 'revenue_breakdown_by_venue') {
+      const vtype = String(row.venue_type ?? '');
+      const vid = Number(row.venue_id);
+      if (!['GiftShop', 'FoodStand'].includes(vtype) || !Number.isFinite(vid) || vid <= 0) {
+        return { data: { error: 'Invalid venue row' }, status: 400 };
+      }
+
+      provenance = {
+        title: 'Revenue breakdown by venue',
+        viewOrQuery: fromDate || toDate || ctxVenueType ? 'Filtered query (same CTE logic as v_revenue_breakdown_by_venue)' : 'v_revenue_breakdown_by_venue',
+        description:
+          'Venue totals and top product come from Transaction joined to TransactionItem (line-level quantity × product_price), GiftShop or FoodStand for venue name, and Product for product names. Filters on transaction date and venue type apply here as in the main report.',
+      };
+
+      const dateClauses = [];
+      const queryParams = [];
+      const venuePredicate =
+        vtype === 'GiftShop'
+          ? 't.gift_shop_id = ? AND gs.gift_shop_id IS NOT NULL'
+          : 't.food_stand_id = ? AND fs.food_stand_id IS NOT NULL';
+      queryParams.push(vid);
+      if (fromDate) {
+        dateClauses.push('DATE(t.transaction_time) >= ?');
+        queryParams.push(fromDate);
+      }
+      if (toDate) {
+        dateClauses.push('DATE(t.transaction_time) <= ?');
+        queryParams.push(toDate);
+      }
+      const dateWhere = dateClauses.length ? ' AND ' + dateClauses.join(' AND ') : '';
+      const venueTypeWhere =
+        ctxVenueType === 'GiftShop'
+          ? ' AND t.gift_shop_id IS NOT NULL'
+          : ctxVenueType === 'FoodStand'
+            ? ' AND t.food_stand_id IS NOT NULL'
+            : '';
+
+      const productSql = `
+        SELECT p.product_id, p.name AS product_name,
+               SUM(ti.quantity) AS qty_sold,
+               SUM(ti.quantity * ti.product_price) AS product_revenue
+        FROM \`Transaction\` t
+        JOIN TransactionItem ti ON ti.transaction_id = t.transaction_id
+        LEFT JOIN Product p ON p.product_id = ti.product_id
+        LEFT JOIN GiftShop gs ON gs.gift_shop_id = t.gift_shop_id AND gs.is_active = 1
+        LEFT JOIN FoodStand fs ON fs.food_stand_id = t.food_stand_id AND fs.is_active = 1
+        WHERE (t.gift_shop_id IS NOT NULL OR t.food_stand_id IS NOT NULL)
+          AND (${venuePredicate})
+          ${dateWhere}${venueTypeWhere}
+        GROUP BY p.product_id, p.name
+        ORDER BY product_revenue DESC
+        LIMIT ${REPORT_ROW_DETAILS_LIMIT}
+      `;
+
+      const [productRows] = await conn.execute(productSql, queryParams);
+
+      const txParams = [...queryParams];
+      const txSql = `
+        SELECT t.transaction_id, t.transaction_time, t.total_amount, t.customer_id, t.worker_id
+        FROM \`Transaction\` t
+        LEFT JOIN GiftShop gs ON gs.gift_shop_id = t.gift_shop_id AND gs.is_active = 1
+        LEFT JOIN FoodStand fs ON fs.food_stand_id = t.food_stand_id AND fs.is_active = 1
+        WHERE (t.gift_shop_id IS NOT NULL OR t.food_stand_id IS NOT NULL)
+          AND (${venuePredicate})
+          ${dateWhere}${venueTypeWhere}
+        ORDER BY t.transaction_time DESC
+        LIMIT ${REPORT_ROW_DETAILS_LIMIT}
+      `;
+      const [txRows] = await conn.execute(txSql, txParams);
+
+      const txIds = (txRows || []).map((r) => r.transaction_id).filter(Boolean);
+      let lineRows = [];
+      if (txIds.length > 0) {
+        const placeholders = txIds.map(() => '?').join(',');
+        const [lines] = await conn.execute(
+          `SELECT ti.transaction_id, ti.product_id, p.name AS product_name, ti.quantity, ti.product_price,
+                  (ti.quantity * ti.product_price) AS line_revenue
+           FROM TransactionItem ti
+           JOIN Product p ON p.product_id = ti.product_id
+           WHERE ti.transaction_id IN (${placeholders})
+           ORDER BY ti.transaction_id ASC, ti.transaction_item_id ASC
+           LIMIT ${REPORT_TX_LINE_ITEMS_LIMIT}`,
+          txIds,
+        );
+        lineRows = lines || [];
+      }
+
+      sections.push({
+        id: 'product_mix',
+        title: `Sales by product (Transaction × TransactionItem → Product) — up to ${REPORT_ROW_DETAILS_LIMIT} products`,
+        columns: ['product_id', 'product_name', 'qty_sold', 'product_revenue'],
+        rows: (productRows || []).map((r) => ({
+          ...r,
+          qty_sold: r.qty_sold != null ? Number(r.qty_sold) : null,
+          product_revenue: r.product_revenue != null ? Number(r.product_revenue) : null,
+        })),
+        truncated: productRows.length >= REPORT_ROW_DETAILS_LIMIT,
+      });
+      sections.push({
+        id: 'transactions',
+        title: `Transactions for this venue (table: Transaction) — up to ${REPORT_ROW_DETAILS_LIMIT} rows`,
+        columns: ['transaction_id', 'transaction_time', 'total_amount', 'customer_id', 'worker_id'],
+        rows: (txRows || []).map((r) => ({
+          ...r,
+          transaction_time: fmtDateTimeVal(r.transaction_time),
+          total_amount: r.total_amount != null ? Number(r.total_amount) : null,
+        })),
+        truncated: txRows.length >= REPORT_ROW_DETAILS_LIMIT,
+      });
+      sections.push({
+        id: 'line_items',
+        title: `Line items for listed transactions (TransactionItem) — up to ${REPORT_TX_LINE_ITEMS_LIMIT} rows`,
+        columns: ['transaction_id', 'product_id', 'product_name', 'quantity', 'product_price', 'line_revenue'],
+        rows: lineRows.map((r) => ({
+          ...r,
+          quantity: r.quantity != null ? Number(r.quantity) : null,
+          product_price: r.product_price != null ? Number(r.product_price) : null,
+          line_revenue: r.line_revenue != null ? Number(r.line_revenue) : null,
+        })),
+        truncated: lineRows.length >= REPORT_TX_LINE_ITEMS_LIMIT,
+      });
+    } else if (reportId === 'worker_workload') {
+      const workerId = Number(row.worker_id);
+      if (!Number.isFinite(workerId) || workerId <= 0) {
+        return { data: { error: 'Invalid worker_id' }, status: 400 };
+      }
+
+      provenance = {
+        title: 'Worker workload',
+        viewOrQuery: 'v_worker_workload',
+        description:
+          'Counts come from FeedingSchedule and VetRecord grouped by worker_id, and from Event rows linked to the worker’s assigned Enclosure (Worker.enclosure_id = Event.enclosure_id).',
+      };
+
+      const [[wrow]] = await conn.execute(
+        `SELECT w.worker_id, w.enclosure_id, CONCAT(w.first_name, ' ', w.last_name) AS worker_name, w.role,
+                e.name AS enclosure_name
+         FROM Worker w
+         LEFT JOIN Enclosure e ON e.enclosure_id = w.enclosure_id
+         WHERE w.worker_id = ? AND w.is_active = 1`,
+        [workerId],
+      );
+
+      sections.push({
+        id: 'worker_snapshot',
+        title: 'Worker (table: Worker; join: Enclosure)',
+        columns: ['worker_id', 'worker_name', 'role', 'enclosure_id', 'enclosure_name'],
+        rows: wrow ? [wrow] : [],
+        truncated: false,
+      });
+
+      const [feedRows] = await conn.execute(
+        `SELECT fs.feeding_schedule_id, fs.animal_id, a.name AS animal_name, fs.feeding_time, fs.food_type,
+                fs.quantity, fs.frequency
+         FROM FeedingSchedule fs
+         JOIN Animal a ON a.animal_id = fs.animal_id
+         WHERE fs.worker_id = ?
+         ORDER BY fs.feeding_time ASC, fs.feeding_schedule_id ASC
+         LIMIT ${REPORT_ROW_DETAILS_LIMIT}`,
+        [workerId],
+      );
+
+      const [vetRows] = await conn.execute(
+        `SELECT vr.vet_record_id, vr.animal_id, a.name AS animal_name, vr.visit_date, vr.diagnosis, vr.treatment, vr.cost
+         FROM VetRecord vr
+         JOIN Animal a ON a.animal_id = vr.animal_id
+         WHERE vr.worker_id = ?
+         ORDER BY vr.visit_date DESC, vr.vet_record_id DESC
+         LIMIT ${REPORT_ROW_DETAILS_LIMIT}`,
+        [workerId],
+      );
+
+      let eventRows = [];
+      if (wrow?.enclosure_id != null) {
+        const [ev] = await conn.execute(
+          `SELECT ev.event_id, ev.name, ev.event_datetime, ev.duration_minutes, ev.enclosure_id
+           FROM Event ev
+           WHERE ev.enclosure_id = ? AND ev.is_active = 1
+           ORDER BY ev.event_datetime DESC
+           LIMIT ${REPORT_ROW_DETAILS_LIMIT}`,
+          [wrow.enclosure_id],
+        );
+        eventRows = ev || [];
+      }
+
+      sections.push({
+        id: 'feeding_schedules',
+        title: `Feeding schedules (table: FeedingSchedule) — up to ${REPORT_ROW_DETAILS_LIMIT} rows`,
+        columns: ['feeding_schedule_id', 'animal_id', 'animal_name', 'feeding_time', 'food_type', 'quantity', 'frequency'],
+        rows: (feedRows || []).map((r) => ({
+          ...r,
+          quantity: r.quantity != null ? Number(r.quantity) : null,
+        })),
+        truncated: feedRows.length >= REPORT_ROW_DETAILS_LIMIT,
+      });
+      sections.push({
+        id: 'vet_by_worker',
+        title: `Vet records filed by this worker (table: VetRecord) — up to ${REPORT_ROW_DETAILS_LIMIT} rows`,
+        columns: ['vet_record_id', 'animal_id', 'animal_name', 'visit_date', 'diagnosis', 'treatment', 'cost'],
+        rows: (vetRows || []).map((r) => ({
+          ...r,
+          visit_date: fmtDate(r.visit_date),
+          cost: r.cost != null ? Number(r.cost) : null,
+        })),
+        truncated: vetRows.length >= REPORT_ROW_DETAILS_LIMIT,
+      });
+      sections.push({
+        id: 'events_at_enclosure',
+        title: `Events at assigned enclosure (table: Event) — up to ${REPORT_ROW_DETAILS_LIMIT} rows`,
+        columns: ['event_id', 'name', 'event_datetime', 'duration_minutes', 'enclosure_id'],
+        rows: eventRows.map((r) => ({
+          ...r,
+          event_datetime: fmtDateTimeVal(r.event_datetime),
+        })),
+        truncated: eventRows.length >= REPORT_ROW_DETAILS_LIMIT,
+      });
+    } else if (reportId === 'financial_summary') {
+      const category = String(row.category ?? '').trim();
+      const sourceType = String(row.source_type ?? '').trim();
+      const srcNorm = sourceType.replace(/\s+/g, '');
+      const rcNum = Number(row.record_count);
+      const financialDetailLimit =
+        Number.isFinite(rcNum) && rcNum > 0
+          ? Math.min(5000, Math.max(rcNum, REPORT_ROW_DETAILS_LIMIT))
+          : REPORT_ROW_DETAILS_LIMIT;
+      const lineItemsCap = Math.min(15000, Math.max(REPORT_TX_LINE_ITEMS_LIMIT, financialDetailLimit * 40));
+
+      provenance = {
+        title: 'Financial summary',
+        viewOrQuery: 'adminGetReport financial_summary UNION (Transaction, CustomerMembership, Ticket, VetRecord)',
+        description:
+          'Earned revenue rows aggregate Transaction (store sales by venue type), CustomerMembership (membership sales), and Ticket (admission). Expense rows aggregate VetRecord costs. Date filters apply to transactions (transaction_time), memberships (start_date), and vet visits (visit_date); ticket sales are not filtered by date in the summary query.',
+      };
+
+      const txDate = [];
+      const memDate = [];
+      const vetDate = [];
+      const ticketDate = [];
+      const txParams = [];
+      const memParams = [];
+      const vetParams = [];
+      const ticketParams = [];
+
+      if (fromDate) {
+        txDate.push('DATE(t.transaction_time) >= ?');
+        txParams.push(fromDate);
+        memDate.push('cm.start_date >= ?');
+        memParams.push(fromDate);
+        vetDate.push('vr.visit_date >= ?');
+        vetParams.push(fromDate);
+        ticketDate.push('tk.date_bought >= ?');
+        ticketParams.push(fromDate);
+      }
+      if (toDate) {
+        txDate.push('DATE(t.transaction_time) <= ?');
+        txParams.push(toDate);
+        memDate.push('cm.start_date <= ?');
+        memParams.push(toDate);
+        vetDate.push('vr.visit_date <= ?');
+        vetParams.push(toDate);
+        ticketDate.push('tk.date_bought <= ?');
+        ticketParams.push(toDate);
+      }
+      const txWhere = txDate.length ? ' AND ' + txDate.join(' AND ') : '';
+      const memWhere = memDate.length ? ' AND ' + memDate.join(' AND ') : '';
+      const vetWhere = vetDate.length ? ' AND ' + vetDate.join(' AND ') : '';
+      const ticketWhere = ticketDate.length ? ' AND ' + ticketDate.join(' AND ') : '';
+
+      const isGiftShopSource = sourceType === 'GiftShop' || srcNorm.toLowerCase() === 'giftshop';
+      const isFoodStandSource = sourceType === 'FoodStand' || srcNorm.toLowerCase() === 'foodstand';
+      const isStoreSalesRow =
+        (category.toLowerCase() === 'store sales' && (isGiftShopSource || isFoodStandSource)) ||
+        (isGiftShopSource || isFoodStandSource);
+
+      if (isStoreSalesRow) {
+        const isGift = isGiftShopSource;
+        const venueCond = isGift ? 't.gift_shop_id IS NOT NULL' : 't.food_stand_id IS NOT NULL';
+        const venueLabel = isGift ? 'GiftShop' : 'FoodStand';
+        const storeBaseWhere = `(t.gift_shop_id IS NOT NULL OR t.food_stand_id IS NOT NULL) AND ${venueCond}${txWhere}`;
+
+        const [productMixRows] = await conn.execute(
+          `SELECT p.product_id, p.name AS product_name, p.category AS product_category,
+                  SUM(ti.quantity) AS qty_sold,
+                  SUM(ti.quantity * ti.product_price) AS product_revenue
+           FROM \`Transaction\` t
+           JOIN TransactionItem ti ON ti.transaction_id = t.transaction_id
+           LEFT JOIN Product p ON p.product_id = ti.product_id
+           WHERE ${storeBaseWhere}
+           GROUP BY p.product_id, p.name, p.category
+           ORDER BY qty_sold DESC, product_revenue DESC
+           LIMIT 500`,
+          txParams,
+        );
+
+        const [txList] = await conn.execute(
+          `SELECT t.transaction_id, t.transaction_time, t.total_amount, t.customer_id, t.worker_id,
+                  t.gift_shop_id, t.food_stand_id
+           FROM \`Transaction\` t
+           WHERE ${storeBaseWhere}
+           ORDER BY t.transaction_time DESC
+           LIMIT ${financialDetailLimit}`,
+          txParams,
+        );
+
+        const ids = (txList || []).map((r) => r.transaction_id);
+        let lineRows = [];
+        if (ids.length > 0) {
+          const ph = ids.map(() => '?').join(',');
+          const [lines] = await conn.execute(
+            `SELECT ti.transaction_id, ti.product_id, p.name AS product_name, ti.quantity, ti.product_price,
+                    (ti.quantity * ti.product_price) AS line_revenue
+             FROM TransactionItem ti
+             JOIN Product p ON p.product_id = ti.product_id
+             WHERE ti.transaction_id IN (${ph})
+             ORDER BY ti.transaction_id ASC, ti.transaction_item_id ASC
+             LIMIT ${lineItemsCap}`,
+            ids,
+          );
+          lineRows = lines || [];
+        }
+
+        sections.push({
+          id: 'product_mix',
+          title: isGift
+            ? 'Everything sold at gift shops — rolled up by product (what was purchased and how much)'
+            : 'Everything sold at food stands — rolled up by product (food & drinks: quantities and revenue)',
+          columns: ['product_id', 'product_name', 'product_category', 'qty_sold', 'product_revenue'],
+          rows: (productMixRows || []).map((r) => ({
+            ...r,
+            qty_sold: r.qty_sold != null ? Number(r.qty_sold) : null,
+            product_revenue: r.product_revenue != null ? Number(r.product_revenue) : null,
+          })),
+          truncated: (productMixRows || []).length >= 500,
+        });
+
+        sections.push({
+          id: 'transactions',
+          title: `Store transactions (${venueLabel}) — each row is one transaction_id counted in the summary`,
+          columns: [
+            'transaction_id',
+            'transaction_time',
+            'total_amount',
+            'customer_id',
+            'worker_id',
+            'gift_shop_id',
+            'food_stand_id',
+          ],
+          rows: (txList || []).map((r) => ({
+            ...r,
+            transaction_time: fmtDateTimeVal(r.transaction_time),
+            total_amount: r.total_amount != null ? Number(r.total_amount) : null,
+          })),
+          truncated: txList.length >= financialDetailLimit,
+          expectedCount: Number.isFinite(rcNum) ? rcNum : null,
+          actualCount: txList.length,
+        });
+        sections.push({
+          id: 'line_items',
+          title: 'Line items (TransactionItem × Product) — every line that rolls into the totals above',
+          columns: ['transaction_id', 'product_id', 'product_name', 'quantity', 'product_price', 'line_revenue'],
+          rows: lineRows.map((r) => ({
+            ...r,
+            quantity: r.quantity != null ? Number(r.quantity) : null,
+            product_price: r.product_price != null ? Number(r.product_price) : null,
+            line_revenue: r.line_revenue != null ? Number(r.line_revenue) : null,
+          })),
+          truncated: lineRows.length >= lineItemsCap,
+        });
+      } else if (category.toLowerCase() === 'membership sales' && (sourceType === 'Memberships' || srcNorm.toLowerCase() === 'memberships')) {
+        const [memRows] = await conn.execute(
+          `SELECT cm.membership_id, cm.customer_id, cm.age, cm.price, cm.membership_tier, cm.start_date, cm.benefits
+           FROM CustomerMembership cm
+           WHERE 1=1${memWhere}
+           ORDER BY cm.start_date DESC, cm.membership_id DESC
+           LIMIT ${financialDetailLimit}`,
+          memParams,
+        );
+        sections.push({
+          id: 'memberships',
+          title: 'Membership purchases — one row per membership in the summary count',
+          columns: ['membership_id', 'customer_id', 'age', 'price', 'membership_tier', 'start_date', 'benefits'],
+          rows: (memRows || []).map((r) => ({
+            ...r,
+            start_date: fmtDate(r.start_date),
+            price: r.price != null ? Number(r.price) : null,
+          })),
+          truncated: memRows.length >= financialDetailLimit,
+          expectedCount: Number.isFinite(rcNum) ? rcNum : null,
+          actualCount: memRows.length,
+        });
+      } else if (
+        category.toLowerCase() === 'admission tickets' &&
+        (sourceType === 'Tickets' || srcNorm.toLowerCase() === 'tickets')
+      ) {
+        const [ticRows] = await conn.execute(
+          `SELECT tk.ticket_id, tk.customer_id, tk.age, tk.price, tk.valid_days, tk.visit_date, tk.date_bought, tk.date_expired
+           FROM Ticket tk
+           WHERE 1=1${ticketWhere}
+           ORDER BY tk.date_bought DESC, tk.ticket_id DESC
+           LIMIT ${financialDetailLimit}`,
+          ticketParams,
+        );
+        sections.push({
+          id: 'tickets',
+          title:
+            'Ticket records — one row per ticket; when a date range is set, it filters by date_bought to match drill-down',
+          columns: ['ticket_id', 'customer_id', 'age', 'price', 'valid_days', 'visit_date', 'date_bought', 'date_expired'],
+          rows: (ticRows || []).map((r) => ({
+            ...r,
+            visit_date: fmtDate(r.visit_date),
+            date_bought: fmtDate(r.date_bought),
+            date_expired: fmtDate(r.date_expired),
+            price: r.price != null ? Number(r.price) : null,
+          })),
+          truncated: ticRows.length >= financialDetailLimit,
+          expectedCount: Number.isFinite(rcNum) ? rcNum : null,
+          actualCount: ticRows.length,
+        });
+      } else if (
+        category.toLowerCase() === 'veterinary care' &&
+        (sourceType === 'VetCosts' || srcNorm.toLowerCase() === 'vetcosts')
+      ) {
+        const [vrRows] = await conn.execute(
+          `SELECT vr.vet_record_id, vr.animal_id, vr.worker_id, vr.visit_date, vr.diagnosis, vr.treatment, vr.cost,
+                  a.name AS animal_name
+           FROM VetRecord vr
+           JOIN Animal a ON a.animal_id = vr.animal_id
+           WHERE 1=1${vetWhere}
+           ORDER BY vr.visit_date DESC, vr.vet_record_id DESC
+           LIMIT ${financialDetailLimit}`,
+          vetParams,
+        );
+        sections.push({
+          id: 'vet_expenses',
+          title: 'Vet visits — one row per vet record in the summary count',
+          columns: [
+            'vet_record_id',
+            'animal_id',
+            'animal_name',
+            'worker_id',
+            'visit_date',
+            'diagnosis',
+            'treatment',
+            'cost',
+          ],
+          rows: (vrRows || []).map((r) => ({
+            ...r,
+            visit_date: fmtDate(r.visit_date),
+            cost: r.cost != null ? Number(r.cost) : null,
+          })),
+          truncated: vrRows.length >= financialDetailLimit,
+          expectedCount: Number.isFinite(rcNum) ? rcNum : null,
+          actualCount: vrRows.length,
+        });
+      } else {
+        return { data: { error: 'Unsupported financial summary row' }, status: 400 };
+      }
+    } else {
+      return { data: { error: 'Unknown report' }, status: 404 };
+    }
+
+    return {
+      data: {
+        report: { id: def.id, label: def.label },
+        provenance,
+        sections,
+      },
+      status: 200,
+    };
+  } catch (err) {
+    console.error('adminGetReportRowDetails:', err);
+    return { data: { error: 'Failed to load row details' }, status: 500 };
   } finally {
     conn?.release();
   }
