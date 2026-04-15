@@ -8,6 +8,9 @@ SET FOREIGN_KEY_CHECKS = 0;
 DROP VIEW IF EXISTS v_worker_assignments;
 DROP VIEW IF EXISTS v_enclosure_occupancy;
 DROP VIEW IF EXISTS v_animal_overview;
+DROP VIEW IF EXISTS v_animal_health_summary;
+DROP VIEW IF EXISTS v_revenue_breakdown_by_venue;
+DROP VIEW IF EXISTS v_worker_workload;
 
 -- Drop old tables (from previous design)
 DROP TABLE IF EXISTS admission_ticket;
@@ -20,25 +23,6 @@ DROP TABLE IF EXISTS menu_item;
 DROP TABLE IF EXISTS species;
 DROP TABLE IF EXISTS ticket_type;
 DROP TABLE IF EXISTS zookeeper_assignment;
-
-/*
--- Drop tables that are being recreated with the new schema
---DROP TABLE IF EXISTS VetRecord;
---DROP TABLE IF EXISTS FeedingSchedule;
---DROP TABLE IF EXISTS Ticket;
---DROP TABLE IF EXISTS CustomerMembership;
-DROP TABLE IF EXISTS `TransactionItem`;
-DROP TABLE IF EXISTS `Transaction`;
-DROP TABLE IF EXISTS Product;
-DROP TABLE IF EXISTS Event;
-DROP TABLE IF EXISTS UserAccount;
-DROP TABLE IF EXISTS Animal;
-DROP TABLE IF EXISTS Worker;
-DROP TABLE IF EXISTS Customer;
-DROP TABLE IF EXISTS GiftShop;
-DROP TABLE IF EXISTS FoodStand;
-DROP TABLE IF EXISTS Enclosure;
-*/
 
 -- Drop tables that are being recreated with the new schema
 DROP TABLE IF EXISTS CustomerNotification;
@@ -441,8 +425,8 @@ CREATE TRIGGER trg_animal_healthy_notify
 AFTER UPDATE ON Animal
 FOR EACH ROW
 BEGIN
-  IF (OLD.health_status IS NULL OR OLD.health_status <> 'Healthy')
-     AND NEW.health_status = 'Healthy' THEN
+  IF (OLD.health_status IS NULL OR LOWER(OLD.health_status) <> 'healthy')
+     AND LOWER(NEW.health_status) = 'healthy' THEN
 
     INSERT INTO WorkerNotification
            (worker_id, animal_id, sick_report_id, message, created_at)
@@ -470,7 +454,8 @@ END$$
 
 
 
---trigger 3: Membership expiry notification: When a new membership is purchased, calculate the expiry date and schedule a notification 7 days before expiry to remind the customer.
+-- Trigger 3: Membership expiry notification. When a new membership is purchased,
+--            calculate the expiry date and schedule a reminder 7 days prior.
 
 CREATE TRIGGER trg_membership_expiry_notification
 AFTER INSERT ON CustomerMembership
