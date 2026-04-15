@@ -1,160 +1,172 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
+import { PawPrint, MapPin, Search } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 export default function AnimalsPage() {
   const [animals, setAnimals] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
+  const [search, setSearch] = useState('')
 
-  const [selectedExhibit, setSelectedExhibit] = useState('all')
+  const filteredAnimals = useMemo(() => {
+    const q = search.trim().toLowerCase()
+    if (!q) return animals
+    return animals.filter((a) => {
+      const name = (a.name ?? '').toLowerCase()
+      const species = (a.species_name ?? '').toLowerCase()
+      const enclosure = (a.enclosure_name ?? '').toLowerCase()
+      return (
+        name.includes(q) ||
+        species.includes(q) ||
+        enclosure.includes(q)
+      )
+    })
+  }, [animals, search])
 
-  useEffect(() => {
-    let ignore = false
+useEffect(() => {
+  let cancelled = false
 
-    async function loadAnimals() {
+  async function fetchAnimals() {
+    try {
       setLoading(true)
+
+      // Try worker endpoint FIRST
+      let res = await fetch(apiUrl('/api/worker/animals'), { credentials: 'include' })
+
+      // If unauthorized → fallback to public animals
+      if (res.status === 401) {
+        res = await fetch(apiUrl('/api/animals'), { credentials: 'include' })
+      }
+
+      if (cancelled) return
+
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        setError(data.error || 'Failed to load animals')
+        setAnimals([])
+        return
+      }
+
+      const data = await res.json()
+      setAnimals(Array.isArray(data) ? data : [])
       setError(null)
 
-      try {
-        const res = await fetch('/api/animals', {
-          credentials: 'include',
-        })
-
-        const data = await res.json().catch(() => [])
-
-        if (!res.ok) {
-          throw new Error(data.error || 'Failed to load animals.')
-        }
-
-        if (!ignore) {
-          setAnimals(Array.isArray(data) ? data : [])
-        }
-      } catch (err) {
-        if (!ignore) {
-          setError(err.message || 'Unable to load animals.')
-          setAnimals([])
-        }
-      } finally {
-        if (!ignore) setLoading(false)
+    } catch {
+      if (!cancelled) {
+        setError('Unable to reach server.')
+        setAnimals([])
       }
+    } finally {
+      if (!cancelled) setLoading(false)
     }
+  }
 
-    loadAnimals()
-    return () => { ignore = true }
-  }, [])
+  fetchAnimals()
+  return () => { cancelled = true }
+}, [])
 
-  // 🧠 Get unique exhibit options
-  const exhibitOptions = useMemo(() => {
-    const values = animals
-      .map(
-        (animal) =>
-          animal.exhibit ||
-          animal.exhibit_name ||
-          animal.enclosure_name ||
-          animal.enclosure ||
-          ''
-      )
-      .filter(Boolean)
+  if (loading) {
+    return (
+      <div className="max-w-6xl mx-auto px-4 py-12 flex justify-center">
+        <div className="w-8 h-8 border-2 border-primary border-t-transparent rounded-full animate-spin" aria-hidden />
+        <span className="sr-only">Loading animals…</span>
+      </div>
+    )
+  }
 
-    return [...new Set(values)].sort((a, b) => a.localeCompare(b))
-  }, [animals])
-
-  // 🧠 Filter animals
-  const filteredAnimals = useMemo(() => {
-    return animals.filter((animal) => {
-      const exhibit =
-        animal.exhibit ||
-        animal.exhibit_name ||
-        animal.enclosure_name ||
-        animal.enclosure ||
-        ''
-
-      return selectedExhibit === 'all' || exhibit === selectedExhibit
-    })
-  }, [animals, selectedExhibit])
+  if (error) {
+    return (
+      <div className="max-w-6xl mx-auto px-4 py-12">
+        <div className="bg-card border border-border rounded-lg p-6 text-center">
+          <p className="text-muted-foreground mb-4">{error}</p>
+          <Link to="/" className="text-sm font-medium text-primary hover:underline">
+            Back to home
+          </Link>
+        </div>
+      </div>
+    )
+  }
 
   return (
-    <main className="min-h-screen bg-background text-foreground">
-      <section className="max-w-7xl mx-auto px-4 py-10">
+    <div className="max-w-6xl mx-auto px-4 py-8">
+      <h1 className="font-heading text-3xl font-bold text-foreground mb-2">Meet the Animals</h1>
+      <p className="text-muted-foreground mb-8">
+        Explore our residents by species and enclosure. Click an animal to learn more.
+      </p>
 
-        {/* Title */}
-        <div className="mb-8">
-          <h1 className="font-heading text-3xl md:text-4xl font-bold mb-2">
-            Animals
-          </h1>
-          <p className="text-muted-foreground">
-            Explore animals by exhibit.
-          </p>
+      {animals.length === 0 ? (
+        <div className="bg-card border border-border rounded-lg p-8 text-center text-muted-foreground">
+          No animals are listed yet. Check back soon.
         </div>
-
-        {/* Filter */}
-        <div className="mb-8 max-w-sm">
-          <label className="block text-sm font-medium mb-1.5">
-            Filter by exhibit
-          </label>
-
-          <select
-            value={selectedExhibit}
-            onChange={(e) => setSelectedExhibit(e.target.value)}
-            className="w-full px-3 py-2 rounded-sm border border-border bg-card text-foreground"
-          >
-            <option value="all">All exhibits</option>
-            {exhibitOptions.map((exhibit) => (
-              <option key={exhibit} value={exhibit}>
-                {exhibit}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        {/* States */}
-        {loading ? (
-          <p>Loading animals...</p>
-        ) : error ? (
-          <p className="text-red-600">{error}</p>
-        ) : filteredAnimals.length === 0 ? (
-          <p>No animals found.</p>
-        ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
-            {filteredAnimals.map((animal) => {
-              const exhibit =
-                animal.exhibit ||
-                animal.exhibit_name ||
-                animal.enclosure_name ||
-                animal.enclosure ||
-                'Unknown exhibit'
-
-              return (
-                <div
-                  key={animal.animal_id || animal.id}
-                  className="border border-border rounded-lg p-5 bg-card shadow-sm"
-                >
-                  <h2 className="font-heading text-xl font-bold mb-2">
-                    {animal.animal_name || animal.name}
-                  </h2>
-
-                  <p className="text-sm text-muted-foreground mb-2">
-                    {animal.species || 'Unknown species'}
-                  </p>
-
-                  <p className="text-sm">
-                    <span className="font-medium">Exhibit:</span> {exhibit}
-                  </p>
-
-                  {(animal.animal_id || animal.id) && (
-                    <Link
-                      to={`/animals/${animal.animal_id || animal.id}`}
-                      className="text-primary hover:underline text-sm mt-3 inline-block"
-                    >
-                      View details
-                    </Link>
-                  )}
-                </div>
-              )
-            })}
+      ) : (
+        <>
+          <div className="mb-6 flex flex-col sm:flex-row sm:items-center gap-3">
+            <div className="relative w-full sm:max-w-md">
+              <Search
+                className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none"
+                aria-hidden
+              />
+              <input
+                type="search"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full pl-9 pr-3 py-2 rounded-sm border border-border bg-background text-foreground text-sm placeholder:text-muted-foreground"
+                placeholder="Search by name, species, or enclosure…"
+                aria-label="Search animals"
+              />
+            </div>
+            <span className="text-sm text-muted-foreground shrink-0">
+              {filteredAnimals.length} animal{filteredAnimals.length !== 1 ? 's' : ''}
+            </span>
           </div>
-        )}
-      </section>
-    </main>
+
+          {filteredAnimals.length === 0 ? (
+            <p className="text-muted-foreground">No animals match your search.</p>
+          ) : (
+            <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredAnimals.map((a) => (
+                <li key={a.animal_id}>
+                  <Link
+                    to={`/animals/${a.animal_id}`}
+                    className="block h-full bg-card border border-border rounded-lg p-5 hover:border-primary/50 hover:shadow-md transition-all group"
+                  >
+                    <div className="flex items-start gap-3">
+                      <div
+                        className="w-12 h-12 rounded-full bg-primary/15 flex items-center justify-center shrink-0 group-hover:bg-primary/25 transition-colors"
+                        aria-hidden
+                      >
+                        <PawPrint className="w-6 h-6 text-primary" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h2 className="font-heading text-lg font-semibold text-foreground group-hover:text-primary transition-colors truncate">
+                          {a.name}
+                        </h2>
+                        <p className="text-sm text-muted-foreground">{a.species_name}</p>
+                        <div className="mt-2 flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <MapPin className="w-3.5 h-3.5 shrink-0" />
+                          <span>{a.enclosure_name}</span>
+                        </div>
+                        {a.health_status && (
+                          <p className="mt-1.5 text-xs text-foreground/80">
+                            Health: <span className="capitalize">{a.health_status}</span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+
+      <div className="mt-8">
+        <Link to="/" className="text-sm font-medium text-primary hover:underline">
+          Back to home
+        </Link>
+      </div>
+    </div>
   )
 }
