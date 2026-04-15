@@ -4,7 +4,7 @@ import { apiUrl } from '../apiBase'
 import MemberPriceDisplay from '../components/MemberPriceDisplay'
 import { useMembershipDiscounts } from '../hooks/useMembershipDiscounts'
 import { useStoredUser } from '../hooks/useStoredUser'
-import { Gift, MapPin, Plus, Minus, ShoppingCart, X, CheckCircle } from 'lucide-react'
+import { Gift, MapPin, Plus, Minus, ShoppingCart, X } from 'lucide-react'
 
 function formatTime(timeStr) {
   if (!timeStr || typeof timeStr !== 'string') return null
@@ -108,14 +108,6 @@ function CartPanel({ cart, products, shops, onUpdateQty, onCheckout, checkoutSta
                 </option>
               ))}
             </select>
-            {checkoutState.error && (
-              <p className="text-xs text-red-600 dark:text-red-400">{checkoutState.error}</p>
-            )}
-            {checkoutState.success && (
-              <p className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1">
-                <CheckCircle className="w-3.5 h-3.5" /> Order placed!
-              </p>
-            )}
             <button
               type="button"
               disabled={!selectedShop || checkoutState.loading}
@@ -138,6 +130,7 @@ export default function GiftShopPage() {
   const [error, setError] = useState(null)
   const [cart, setCart] = useState({})
   const [checkoutState, setCheckoutState] = useState({ loading: false, error: null, success: false })
+  const [toast, setToast] = useState(null)
 
   const user = useStoredUser()
   const isCustomer = user?.customer_id != null
@@ -180,6 +173,12 @@ export default function GiftShopPage() {
     return () => { cancelled = true }
   }, [])
 
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 4500)
+    return () => clearTimeout(t)
+  }, [toast])
+
   function updateQty(productId, qty) {
     setCart((prev) => {
       if (qty <= 0) {
@@ -206,14 +205,19 @@ export default function GiftShopPage() {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setCheckoutState({ loading: false, error: data.error || 'Checkout failed', success: false })
+        const errorText = data.error || 'Checkout failed'
+        setCheckoutState({ loading: false, error: errorText, success: false })
+        setToast({ kind: 'error', message: errorText })
         return
       }
       setCart({})
       setCheckoutState({ loading: false, error: null, success: true })
-      setTimeout(() => setCheckoutState((s) => ({ ...s, success: false })), 4000)
+      setToast({ kind: 'success', message: 'Gift shop checkout successful.' })
+      setTimeout(() => setCheckoutState((s) => ({ ...s, success: false })), 250)
     } catch {
-      setCheckoutState({ loading: false, error: 'Unable to reach server.', success: false })
+      const errorText = 'Unable to reach server.'
+      setCheckoutState({ loading: false, error: errorText, success: false })
+      setToast({ kind: 'error', message: errorText })
     }
   }
 
@@ -396,6 +400,19 @@ export default function GiftShopPage() {
           checkoutState={checkoutState}
           giftShopDiscountPct={memberDiscounts.gift_shop}
         />
+      )}
+      {toast && (
+        <div
+          className={`fixed bottom-6 left-1/2 z-[100] w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-lg border px-4 py-3 text-sm shadow-lg animate-fade-in ${
+            toast.kind === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              : 'border-red-200 bg-red-50 text-red-950'
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <p>{toast.message}</p>
+        </div>
       )}
     </div>
   )

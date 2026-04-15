@@ -28,9 +28,11 @@ function datetimeLocalValue(value) {
   return m ? `${m[1]}T${m[2]}:${m[3]}` : ''
 }
 
-function AddModal({ isOpen, onClose, title, children, onSubmit, onSuccess, submitLabel = 'Add', successText = 'Saved successfully.', submitClassName }) {
+function AddModal({ isOpen, onClose, title, children, onSubmit, onSuccess, onToast, submitLabel = 'Add', successText = 'Saved successfully.', submitClassName, confirmMessage = '' }) {
   const [submitting, setSubmitting] = useState(false)
   const [message, setMessage] = useState(null)
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [pendingForm, setPendingForm] = useState(null)
 
   useEffect(() => {
     const handleEscape = (e) => e.key === 'Escape' && onClose()
@@ -38,6 +40,8 @@ function AddModal({ isOpen, onClose, title, children, onSubmit, onSuccess, submi
       document.addEventListener('keydown', handleEscape)
       document.body.style.overflow = 'hidden'
       setMessage(null)
+      setConfirmOpen(false)
+      setPendingForm(null)
     }
     return () => {
       document.removeEventListener('keydown', handleEscape)
@@ -45,18 +49,18 @@ function AddModal({ isOpen, onClose, title, children, onSubmit, onSuccess, submi
     }
   }, [isOpen, onClose])
 
-  async function handleSubmit(e) {
-    e.preventDefault()
+  async function performSubmit(formEl) {
     setMessage(null)
     setSubmitting(true)
     try {
-      const result = await onSubmit(e)
+      const result = await onSubmit({ target: formEl })
       if (result?.error) {
         setMessage({ type: 'error', text: result.error })
       } else {
         setMessage({ type: 'success', text: successText })
-        e.target.reset()
+        formEl.reset()
         onSuccess?.()
+        onToast?.({ type: 'success', text: successText })
         setTimeout(() => {
           onClose()
         }, 800)
@@ -66,6 +70,17 @@ function AddModal({ isOpen, onClose, title, children, onSubmit, onSuccess, submi
     } finally {
       setSubmitting(false)
     }
+  }
+
+  async function handleSubmit(e) {
+    e.preventDefault()
+    const formEl = e.target
+    if (confirmMessage) {
+      setPendingForm(formEl)
+      setConfirmOpen(true)
+      return
+    }
+    await performSubmit(formEl)
   }
 
   if (!isOpen) return null
@@ -114,6 +129,35 @@ function AddModal({ isOpen, onClose, title, children, onSubmit, onSuccess, submi
           </div>
         </form>
       </div>
+      {confirmOpen && (
+        <div className="fixed inset-0 z-[110] flex items-center justify-center p-4">
+          <div className="absolute inset-0 bg-black/50" onClick={() => setConfirmOpen(false)} aria-hidden="true" />
+          <div className="relative w-full max-w-sm rounded-lg bg-card shadow-xl border border-border p-5">
+            <h3 className="font-heading text-lg font-bold text-foreground">Confirm action</h3>
+            <p className="mt-2 text-sm text-muted-foreground">{confirmMessage}</p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setConfirmOpen(false)}
+                className="px-3 py-2 text-sm rounded-sm border border-border text-foreground hover:bg-muted"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  if (!pendingForm) return
+                  setConfirmOpen(false)
+                  await performSubmit(pendingForm)
+                }}
+                className="px-3 py-2 text-sm rounded-sm bg-destructive text-destructive-foreground hover:opacity-90"
+              >
+                Confirm
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -207,6 +251,7 @@ export default function AdminSection({ showTitle = true }) {
   const [editDropdownOpen, setEditDropdownOpen] = useState(false)
   const [removeDropdownOpen, setRemoveDropdownOpen] = useState(false)
   const [msg, setMsg] = useState(null)
+  const [toast, setToast] = useState(null)
   const [editId, setEditId] = useState('')
   const dropdownRef = useRef(null)
   const loadingRef = useRef({
@@ -456,6 +501,12 @@ export default function AdminSection({ showTitle = true }) {
     if (openModal === 'food-stand-remove') return void loadFoodStands()
     if (openModal === 'worker-remove') return void loadWorkers()
   }, [openModal])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 3500)
+    return () => clearTimeout(t)
+  }, [toast])
 
   async function postForm(path, body) {
     const res = await api(path, {
@@ -1271,7 +1322,9 @@ export default function AdminSection({ showTitle = true }) {
         onClose={() => setOpenModal(null)}
         title="Deactivate Animal"
         onSuccess={reloadOptions}
+        onToast={setToast}
         submitLabel="Deactivate"
+        confirmMessage="Are you sure you want to deactivate this animal?"
         successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
@@ -1305,7 +1358,9 @@ export default function AdminSection({ showTitle = true }) {
         onClose={() => setOpenModal(null)}
         title="Deactivate Species"
         onSuccess={reloadOptions}
+        onToast={setToast}
         submitLabel="Deactivate"
+        confirmMessage="Are you sure you want to deactivate this species?"
         successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
@@ -1327,7 +1382,9 @@ export default function AdminSection({ showTitle = true }) {
         onClose={() => setOpenModal(null)}
         title="Deactivate Enclosure"
         onSuccess={reloadOptions}
+        onToast={setToast}
         submitLabel="Deactivate"
+        confirmMessage="Are you sure you want to deactivate this enclosure?"
         successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
@@ -1349,7 +1406,9 @@ export default function AdminSection({ showTitle = true }) {
         onClose={() => setOpenModal(null)}
         title="Deactivate Event"
         onSuccess={reloadOptions}
+        onToast={setToast}
         submitLabel="Deactivate"
+        confirmMessage="Are you sure you want to deactivate this event?"
         successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
@@ -1379,7 +1438,9 @@ export default function AdminSection({ showTitle = true }) {
         onClose={() => setOpenModal(null)}
         title="Deactivate Ticket Type"
         onSuccess={reloadOptions}
+        onToast={setToast}
         submitLabel="Deactivate"
+        confirmMessage="Are you sure you want to deactivate this ticket type?"
         successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
@@ -1409,7 +1470,9 @@ export default function AdminSection({ showTitle = true }) {
         onClose={() => setOpenModal(null)}
         title="Deactivate Membership Type"
         onSuccess={reloadOptions}
+        onToast={setToast}
         submitLabel="Deactivate"
+        confirmMessage="Are you sure you want to deactivate this membership type?"
         successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
@@ -1439,7 +1502,9 @@ export default function AdminSection({ showTitle = true }) {
         onClose={() => setOpenModal(null)}
         title="Deactivate Gift Shop"
         onSuccess={reloadOptions}
+        onToast={setToast}
         submitLabel="Deactivate"
+        confirmMessage="Are you sure you want to deactivate this gift shop?"
         successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
@@ -1469,7 +1534,9 @@ export default function AdminSection({ showTitle = true }) {
         onClose={() => setOpenModal(null)}
         title="Deactivate Food Stand"
         onSuccess={reloadOptions}
+        onToast={setToast}
         submitLabel="Deactivate"
+        confirmMessage="Are you sure you want to deactivate this food stand?"
         successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
@@ -1499,7 +1566,9 @@ export default function AdminSection({ showTitle = true }) {
         onClose={() => setOpenModal(null)}
         title="Deactivate Worker"
         onSuccess={reloadOptions}
+        onToast={setToast}
         submitLabel="Deactivate"
+        confirmMessage="Are you sure you want to deactivate this worker?"
         successText="Deactivated successfully."
         submitClassName="font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-destructive text-destructive-foreground hover:opacity-90 disabled:opacity-50"
         onSubmit={async (e) => {
@@ -1662,6 +1731,19 @@ export default function AdminSection({ showTitle = true }) {
         <Input label="Username (login)" name="username" required />
         <Input label="Password" name="password" type="password" required />
       </AddModal>
+      {toast && (
+        <div
+          className={`fixed bottom-6 left-1/2 z-[120] w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-lg border px-4 py-3 text-sm shadow-lg animate-fade-in ${
+            toast.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              : 'border-red-200 bg-red-50 text-red-950'
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <p>{toast.text}</p>
+        </div>
+      )}
     </section>
   )
 }
