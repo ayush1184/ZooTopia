@@ -915,7 +915,6 @@ async function listAnimals() {
               e.name AS enclosure_name, e.location_zone
        FROM Animal a
        JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
-       WHERE a.is_active = 1 AND e.is_active = 1
        ORDER BY a.common_name, a.name`,
     );
     return { data: rows, status: 200 };
@@ -1054,7 +1053,7 @@ async function getAnimal(animalId) {
               e.name AS enclosure_name, e.enclosure_type, e.location_zone, e.capacity
        FROM Animal a
        JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
-       WHERE a.animal_id = ? AND a.is_active = 1 AND e.is_active = 1`,
+       WHERE a.animal_id = ?`,
       [animalId],
     );
     if (rows.length === 0) {
@@ -1069,91 +1068,12 @@ async function getAnimal(animalId) {
   }
 }
 
-async function listEvents() {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT event_id, name, description, event_datetime, duration_minutes
-       FROM Event
-       ORDER BY event_datetime`,
-    );
-    return { data: rows, status: 200 };
-  } catch (err) {
-    console.error('listEvents:', err);
-    return { data: { error: 'Failed to list events' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function getEvent(eventId) {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT e.event_id, e.name, e.description, e.event_datetime, e.duration_minutes,
-              e.enclosure_id, enc.name AS enclosure_name
-       FROM Event e
-       JOIN Enclosure enc ON e.enclosure_id = enc.enclosure_id
-       WHERE e.event_id = ?`,
-      [eventId],
-    );
-    if (rows.length === 0) {
-      return { data: { error: 'Event not found' }, status: 404 };
-    }
-    return { data: rows[0], status: 200 };
-  } catch (err) {
-    console.error('getEvent:', err);
-    return { data: { error: 'Failed to load event' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function listTickets() {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT ticket_type_id AS ticket_id, name AS age_group, price, valid_days, description
-       FROM ticket_type
-       ORDER BY price, ticket_type_id`,
-    );
-    return { data: rows, status: 200 };
-  } catch (err) {
-    console.error('listTickets:', err);
-    return { data: { error: 'Failed to list tickets' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
-async function getTicket(ticketId) {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT ticket_type_id AS ticket_id, name AS age_group, price, valid_days, description
-       FROM ticket_type
-       WHERE ticket_type_id = ?`,
-      [ticketId],
-    );
-    if (rows.length === 0) {
-      return { data: { error: 'Ticket not found' }, status: 404 };
-    }
-    return { data: rows[0], status: 200 };
-  } catch (err) {
-    console.error('getTicket:', err);
-    return { data: { error: 'Failed to load ticket' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
 async function listEnclosures() {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
       `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone
        FROM Enclosure
-       WHERE is_active = 1
        ORDER BY name`,
     );
     return { data: rows, status: 200 };
@@ -1165,31 +1085,12 @@ async function listEnclosures() {
   }
 }
 
-async function listGiftShops() {
-  const conn = await pool.getConnection();
-  try {
-    const [rows] = await conn.execute(
-      `SELECT gift_shop_id, name, location, opening_time, closing_time
-       FROM GiftShop
-       WHERE is_active = 1
-       ORDER BY name`,
-    );
-    return { data: rows, status: 200 };
-  } catch (err) {
-    console.error('listGiftShops:', err);
-    return { data: { error: 'Failed to list gift shops' }, status: 500 };
-  } finally {
-    conn.release();
-  }
-}
-
 async function listFoodStands() {
   const conn = await pool.getConnection();
   try {
     const [rows] = await conn.execute(
       `SELECT food_stand_id, name, location, opening_time, closing_time
        FROM FoodStand
-       WHERE is_active = 1
        ORDER BY name`,
     );
     return { data: rows, status: 200 };
@@ -1516,7 +1417,7 @@ async function getEnclosure(enclosureId) {
     const [enclosureRows] = await conn.execute(
       `SELECT enclosure_id, name, enclosure_type, capacity, current_occupancy, location_zone, maintenance_cost
        FROM Enclosure
-       WHERE enclosure_id = ? AND is_active = 1`,
+       WHERE enclosure_id = ?`,
       [enclosureId],
     );
 
@@ -1528,7 +1429,7 @@ async function getEnclosure(enclosureId) {
       `SELECT a.animal_id, a.name, a.birth_date, a.sex, a.health_status, a.weight,
               a.common_name AS species_name, a.scientific_name
        FROM Animal a
-       WHERE a.enclosure_id = ? AND a.is_active = 1
+       WHERE a.enclosure_id = ?
        ORDER BY a.common_name, a.name`,
       [enclosureId],
     );
@@ -1536,7 +1437,7 @@ async function getEnclosure(enclosureId) {
     const [events] = await conn.execute(
       `SELECT event_id, name, description, event_datetime, duration_minutes
        FROM Event
-       WHERE enclosure_id = ? AND is_active = 1
+       WHERE enclosure_id = ?
        ORDER BY event_datetime`,
       [enclosureId],
     );
