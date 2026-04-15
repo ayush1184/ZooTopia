@@ -492,6 +492,9 @@ export default function Header() {
   const [unreadCount, setUnreadCount] = useState(0)
   const [customerNotifCount, setCustomerNotifCount] = useState(0)
   const [showCustomerBanner, setShowCustomerBanner] = useState(false)
+  const [showBanner, setShowBanner] = useState(false)
+  const [workerUnreadCount, setWorkerUnreadCount] = useState(0)
+  const [showWorkerBanner, setShowWorkerBanner] = useState(false)
 
   useEffect(() => {
     if (!user || user.role !== 'customer') return
@@ -505,32 +508,38 @@ export default function Header() {
       .catch(() => {})
   }, [user])
 
-
   useEffect(() => {
-  if (!user || user.role !== 'vet') return
-  fetch(apiUrl('/api/worker/notifications'), { credentials: 'include' })
-    .then(r => r.ok ? r.json() : [])
-    .then(data => {
-      const unread = Array.isArray(data) ? data.filter(n => !n.is_read) : []
-      // Count unique animals instead of raw notifications
-      const uniqueAnimals = new Set(unread.map(n => n.animal_id)).size
-      setUnreadCount(uniqueAnimals)
-      if (uniqueAnimals > 0) setShowBanner(true)
-      else setShowBanner(false)
-    })
-    .catch(() => {})
-}, [user])
-
-  const [showBanner, setShowBanner] = useState(false)
-
-  useEffect(() => {
-    if (!user || user.role !== 'vet') return
+    const role = String(user?.role ?? '').toLowerCase()
+    if (!user || role !== 'vet') {
+      setUnreadCount(0)
+      setShowBanner(false)
+      return
+    }
     fetch(apiUrl('/api/worker/notifications'), { credentials: 'include' })
       .then(r => r.ok ? r.json() : [])
       .then(data => {
-        const unread = Array.isArray(data) ? data.filter(n => !n.is_read).length : 0
-        setUnreadCount(unread)
-        if (unread > 0) setShowBanner(true)
+        const unread = Array.isArray(data) ? data.filter(n => !n.is_read) : []
+        const uniqueAnimals = new Set(unread.map(n => n.animal_id)).size
+        setUnreadCount(uniqueAnimals)
+        setShowBanner(uniqueAnimals > 0)
+      })
+      .catch(() => {})
+  }, [user])
+
+  useEffect(() => {
+    const role = String(user?.role ?? '').toLowerCase()
+    if (!user || role !== 'worker') {
+      setWorkerUnreadCount(0)
+      setShowWorkerBanner(false)
+      return
+    }
+    fetch(apiUrl('/api/worker/notifications'), { credentials: 'include' })
+      .then(r => r.ok ? r.json() : [])
+      .then(data => {
+        const unread = Array.isArray(data) ? data.filter(n => !n.is_read) : []
+        const uniqueAnimals = new Set(unread.map(n => n.animal_id)).size
+        setWorkerUnreadCount(uniqueAnimals)
+        setShowWorkerBanner(uniqueAnimals > 0)
       })
       .catch(() => {})
   }, [user])
@@ -642,6 +651,51 @@ export default function Header() {
               } catch {}
             }}
             className="shrink-0 p-1 hover:bg-red-500 rounded"
+            aria-label="Dismiss"
+          >
+            Read
+          </button>
+        </div>
+      )}
+      {showWorkerBanner && (
+        <div className="fixed top-4 right-4 z-[200] max-w-sm w-full bg-emerald-600 text-white rounded-lg shadow-xl p-4 flex items-start gap-3 animate-in slide-in-from-top">
+          <Bell size={20} className="shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="font-heading font-semibold text-sm">
+              {workerUnreadCount} Animal health update{workerUnreadCount !== 1 ? 's' : ''}
+            </p>
+            <p className="text-xs text-emerald-100 mt-0.5">
+              An animal you reported sick is now healthy. Mark Read to dismiss.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate('/settings-notifications')}
+              className="mt-2 text-xs font-semibold underline hover:no-underline"
+            >
+              View notifications →
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              setShowWorkerBanner(false)
+              try {
+                const res = await fetch(apiUrl('/api/worker/notifications'), { credentials: 'include' })
+                const data = await res.json()
+                if (Array.isArray(data)) {
+                  await Promise.all(
+                    data
+                      .filter(n => !n.is_read)
+                      .map(n => fetch(apiUrl(`/api/worker/notifications/${n.notification_id}/read`), {
+                        method: 'PUT',
+                        credentials: 'include'
+                      }))
+                  )
+                }
+                setWorkerUnreadCount(0)
+              } catch {}
+            }}
+            className="shrink-0 p-1 hover:bg-emerald-500 rounded"
             aria-label="Dismiss"
           >
             Read
