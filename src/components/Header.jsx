@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
-import { Menu, X, LogOut, Settings, Stethoscope, BarChart3 } from 'lucide-react'
+import { Menu, X, LogOut, Stethoscope, BarChart3, User, Ticket, CreditCard, Receipt, HeartPulse, Bell } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 const USER_STORAGE_KEY = 'zootopia_user'
 const AUTH_CHANGED_EVENT = 'zootopia-auth-changed'
@@ -14,6 +15,7 @@ function getInitials(username) {
   return username.slice(0, 2).toUpperCase()
 }
 
+
 const navLinks = [
   {
     label: 'Visit',
@@ -21,9 +23,11 @@ const navLinks = [
     children: [
       { label: 'Plan Your Visit', href: '/visit' },
       { label: 'Tickets', href: '/tickets' },
-      { label: 'Membership', href: '/visit#membership' },
+      { label: 'Maps', href: '/maps' },
     ],
   },
+  { label: 'Tickets', href: '/tickets' },
+  { label: 'Membership', href: '/membership' },
   {
     label: 'Animals',
     href: '/animals',
@@ -55,19 +59,36 @@ const navLinks = [
     ],
   },
   {
-    label: 'Gift Shop',
-    href: '/giftshops',
-  },
-  {
     label: 'Support',
-    href: '#support',
+    href: '/support',
     children: [
-      { label: 'Donate', href: '#donate' },
-      { label: 'Hours & Information', href: '/visit#hours' },
-      { label: 'Contact Us', href: '/visit#contact' },
+      { label: 'Hours & Information', href: '/visit' },
+      { label: 'Contact Us', href: '/contact' },
     ],
   },
 ]
+
+function getSettingsMenuItems(user) {
+  if (!user) return []
+  const role = String(user.role ?? '').toLowerCase()
+  const isCustomer = user.customer_id != null || role === 'customer'
+  const isWorker = user.worker_id != null || ['worker', 'vet', 'admin'].includes(role)
+
+  const items = [{ label: 'Profile', href: '/settings-profile', icon: User }]
+  if (isCustomer) {
+    items.push({ label: 'Your Tickets', href: '/settings-tickets', icon: Ticket })
+    items.push({ label: 'Membership', href: '/settings-membership', icon: CreditCard })
+    items.push({ label: 'Your Transactions', href: '/transactions', icon: Receipt })
+  }
+  if (isWorker) {
+    items.push({ label: 'Your Transactions', href: '/settings-transactions', icon: Receipt })
+  }
+  if (isWorker && role === 'worker') {
+    items.push({ label: 'Report Sick Animal', href: '/settings-health', icon: HeartPulse })
+    items.push({ label: 'Health Notifications', href: '/settings-notifications', icon: Bell })
+  }
+  return items
+}
 
 function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
   const [userType, setUserType] = useState(null)
@@ -99,7 +120,7 @@ function SignInModal({ isOpen, onClose, onOpenSignUp, onSignInSuccess }) {
     setNotice(null)
     setLoading(true)
     try {
-      const res = await fetch('/api/signin', {
+      const res = await fetch(apiUrl('/api/signin'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ username, password, userType }),
@@ -293,7 +314,7 @@ function SignUpModal({ isOpen, onClose, onSignUpSuccess }) {
     setError(null)
     setLoading(true)
     try {
-      const res = await fetch('/api/signup', {
+      const res = await fetch(apiUrl('/api/signup'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
@@ -478,6 +499,53 @@ export default function Header() {
   })
   const [avatarOpen, setAvatarOpen] = useState(false)
   const avatarRef = useRef(null)
+  const settingsMenuItems = getSettingsMenuItems(user)
+
+  const [unreadCount, setUnreadCount] = useState(0)
+  const [customerNotifCount, setCustomerNotifCount] = useState(0)
+  const [showCustomerBanner, setShowCustomerBanner] = useState(false)
+
+  useEffect(() => {
+    if (!user || user.role !== 'customer') return
+    fetch(apiUrl('/api/my-notifications'), { credentials: 'include' })
+      .then(r => r.ok ? r.json() : [])
+      .then(data => {
+        const unread = Array.isArray(data) ? data.filter(n => !n.is_read).length : 0
+        setCustomerNotifCount(unread)
+        if (unread > 0) setShowCustomerBanner(true)
+      })
+      .catch(() => {})
+  }, [user])
+
+
+  useEffect(() => {
+  if (!user || user.role !== 'vet') return
+  fetch(apiUrl('/api/worker/notifications'), { credentials: 'include' })
+    .then(r => r.ok ? r.json() : [])
+    .then(data => {
+      const unread = Array.isArray(data) ? data.filter(n => !n.is_read) : []
+      // Count unique animals instead of raw notifications
+      const uniqueAnimals = new Set(unread.map(n => n.animal_id)).size
+      setUnreadCount(uniqueAnimals)
+      if (uniqueAnimals > 0) setShowBanner(true)
+      else setShowBanner(false)
+    })
+    .catch(() => {})
+}, [user])
+
+  const [showBanner, setShowBanner] = useState(false)
+
+  useEffect(() => {
+    if (!user || user.role !== 'vet') return
+    fetch(apiUrl('/api/worker/notifications'), { credentials: 'include' })
+      .then(r => r.ok ? r.json() : [])
+      .then(data => {
+        const unread = Array.isArray(data) ? data.filter(n => !n.is_read).length : 0
+        setUnreadCount(unread)
+        if (unread > 0) setShowBanner(true)
+      })
+      .catch(() => {})
+  }, [user])
 
   useEffect(() => {
     if (user) localStorage.setItem(USER_STORAGE_KEY, JSON.stringify(user))
@@ -531,7 +599,7 @@ export default function Header() {
 
   async function handleSignOut() {
     try {
-      await fetch('/api/signout', { method: 'POST', credentials: 'include' })
+      await fetch(apiUrl('/api/signout'), { method: 'POST', credentials: 'include' })
     } catch {
       // ignore
     }
@@ -541,14 +609,100 @@ export default function Header() {
     navigate('/')
   }
 
-  function handleOpenSettings() {
+  function handleOpenSettings(href = '/settings-profile') {
     setAvatarOpen(false)
     setMobileOpen(false)
-    navigate('/settings')
+    navigate(href)
   }
 
   return (
     <header className="sticky top-0 z-50 bg-card shadow-md">
+      {showBanner && (
+  <div className="fixed top-4 right-4 z-[200] max-w-sm w-full bg-red-600 text-white rounded-lg shadow-xl p-4 flex items-start gap-3 animate-in slide-in-from-top">
+    <Bell size={20} className="shrink-0 mt-0.5" />
+    <div className="flex-1 min-w-0">
+      <p className="font-heading font-semibold text-sm">
+        {unreadCount} Urgent Sick Report{unreadCount !== 1 ? 's' : ''}
+      </p>
+      <p className="text-xs text-red-100 mt-0.5">Animals need your attention. Mark 'Read' to dismiss</p>
+      <button
+        type="button"
+        onClick={() => navigate('/vet-dashboard?tab=sickReports')}
+        className="mt-2 text-xs font-semibold underline hover:no-underline"
+      >
+        View sick reports →
+      </button>
+    </div>
+    <button
+      type="button"
+      onClick={async () => {
+        setShowBanner(false)
+        try {
+          const res = await fetch(apiUrl('/api/worker/notifications'), { credentials: 'include' })
+          const data = await res.json()
+          if (Array.isArray(data)) {
+            await Promise.all(
+              data
+                .filter(n => !n.is_read)
+                .map(n => fetch(apiUrl(`/api/worker/notifications/${n.notification_id}/read`), {
+                  method: 'PUT',
+                  credentials: 'include'
+                }))
+            )
+          }
+          setUnreadCount(0)
+              } catch {}
+            }}
+            className="shrink-0 p-1 hover:bg-red-500 rounded"
+            aria-label="Dismiss"
+          >
+            Read
+          </button>
+        </div>
+      )}
+      {showCustomerBanner && (
+        <div className="fixed top-4 right-4 z-[200] max-w-sm w-full bg-orange-500 text-white rounded-lg shadow-xl p-4 flex items-start gap-3">
+          <Bell size={20} className="shrink-0 mt-0.5" />
+          <div className="flex-1 min-w-0">
+            <p className="font-heading font-semibold text-sm">
+              {customerNotifCount} Membership Notification{customerNotifCount !== 1 ? 's' : ''}
+            </p>
+            <p className="text-xs text-orange-100 mt-0.5">Your membership is expiring soon!</p>
+            <button
+              type="button"
+              onClick={() => navigate('/settings-membership')}
+              className="mt-2 text-xs font-semibold underline hover:no-underline"
+            >
+              View membership →
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              setShowCustomerBanner(false)
+              try {
+                const res = await fetch(apiUrl('/api/my-notifications'), { credentials: 'include' })
+                const data = await res.json()
+                if (Array.isArray(data)) {
+                  await Promise.all(
+                    data
+                      .filter(n => !n.is_read)
+                      .map(n => fetch(apiUrl(`/api/my-notifications/${n.notification_id}/read`), {
+                        method: 'PUT',
+                        credentials: 'include'
+                      }))
+                  )
+                }
+                setCustomerNotifCount(0)
+              } catch {}
+            }}
+            className="shrink-0 p-1 hover:bg-orange-400 rounded"
+            aria-label="Dismiss"
+          >
+            Read
+          </button>
+        </div>
+      )}
       <div className="h-16 lg:h-20 max-w-7xl mx-auto px-4 flex items-center justify-between">
         <a href="/" className="header-logo flex items-center gap-3">
           <div
@@ -605,14 +759,24 @@ export default function Header() {
                         <span>Admin Reports</span>
                       </button>
                     )}
-                    <button
-                      type="button"
-                      onClick={handleOpenSettings}
-                      className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-foreground hover:bg-muted transition-colors"
-                    >
-                      <Settings size={16} className="shrink-0" aria-hidden />
-                      <span>Settings</span>
-                    </button>
+                    {settingsMenuItems.length > 0 && (
+                      <>
+                        <div className="px-4 pt-2 pb-1">
+                          <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Settings sections</p>
+                        </div>
+                        {settingsMenuItems.map((item) => (
+                          <button
+                            key={item.href}
+                            type="button"
+                            onClick={() => handleOpenSettings(item.href)}
+                            className="w-full flex items-center gap-2 px-4 py-2.5 text-sm text-left text-foreground hover:bg-muted transition-colors"
+                          >
+                            <item.icon size={16} className="shrink-0" aria-hidden />
+                            <span>{item.label}</span>
+                          </button>
+                        ))}
+                      </>
+                    )}
                     <button
                       type="button"
                       onClick={handleSignOut}
@@ -789,14 +953,24 @@ export default function Header() {
                       Admin Reports
                     </button>
                   )}
-                  <button
-                    type="button"
-                    className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
-                    onClick={handleOpenSettings}
-                  >
-                    <Settings size={18} />
-                    Settings
-                  </button>
+                  {settingsMenuItems.length > 0 && (
+                    <div className="rounded-sm border border-border p-2">
+                      <p className="px-2 pb-1 text-[11px] uppercase tracking-wider text-muted-foreground">Settings sections</p>
+                      <div className="flex flex-col gap-1">
+                        {settingsMenuItems.map((item) => (
+                          <button
+                            key={item.href}
+                            type="button"
+                            className="font-heading text-sm font-semibold tracking-wider py-2 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"
+                            onClick={() => handleOpenSettings(item.href)}
+                          >
+                            <item.icon size={18} />
+                            {item.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   <button
                     type="button"
                     className="font-heading text-sm font-semibold tracking-wider py-2.5 rounded-sm text-foreground text-center hover:bg-muted flex items-center justify-center gap-2"

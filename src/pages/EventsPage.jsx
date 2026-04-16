@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
 import { CalendarDays } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 function formatDateTime(dateStr) {
   if (!dateStr) return null
@@ -28,7 +29,7 @@ export default function EventsPage() {
     let cancelled = false
     async function fetchEvents() {
       try {
-        const res = await fetch('/api/events', { credentials: 'include' })
+        const res = await fetch(apiUrl('/api/events'), { credentials: 'include' })
         if (cancelled) return
         if (!res.ok) {
           const data = await res.json().catch(() => ({}))

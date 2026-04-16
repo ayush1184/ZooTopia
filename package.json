@@ -14,20 +14,20 @@
     "server": "node scripts/check-server-syntax.mjs && node server/index.js",
     "build": "vite build",
     "preview": "vite preview",
-    "seed-admin": "node server/seed-admin.js",
-    "seed-example-roles": "bun server/seed-example-roles.js",
     "seed-animals": "bun server/seed-animals.js",
     "seed-users": "bun server/seed-users.js",
     "seed-dummy-data": "bun server/seed-dummy-data.js"
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
-    "dotenv": "^17.3.1",
+    "cors": "^2.8.6",
+    "dotenv": "^17.4.2",
     "lucide-react": "^0.460.0",
-    "mysql2": "^3.17.4",
+    "mysql2": "^3.22.0",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "react-router-dom": "^7.13.0"
+    "react-router-dom": "^7.13.0",
+    "sweetalert2": "^11.26.24"
   },
   "devDependencies": {
     "concurrently": "^9.1.2",
@@ -35,6 +35,10 @@
     "autoprefixer": "^10.4.20",
     "postcss": "^8.4.49",
     "tailwindcss": "^3.4.15",
-    "vite": "^5.4.10"
+    "vite": "^5.4.10",
+    "@types/bun": "latest"
+  },
+  "peerDependencies": {
+    "typescript": "^5"
   }
 }

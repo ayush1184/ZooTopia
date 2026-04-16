@@ -3,6 +3,8 @@
  * Run: bun run seed-users
  *
  * Default password for all seeded users: team11isbest
+ *
+ * Staff (including vets) sign in with userType "worker"; vets receive role "vet" in the response.
  */
 import 'dotenv/config';
 import mysql from 'mysql2/promise';
@@ -46,6 +48,46 @@ const WORKER_USERS = [
     username: 'worker2',
     job_role: 'vendor',
     salary: 50000,
+  },
+  {
+    first_name: 'Maya',
+    last_name: 'Mammals',
+    email: 'worker3@zootopia.local',
+    username: 'worker3',
+    job_role: 'zookeeper',
+    salary: 52000,
+  },
+  {
+    first_name: 'Sam',
+    last_name: 'Savanna',
+    email: 'worker4@zootopia.local',
+    username: 'worker4',
+    job_role: 'zookeeper',
+    salary: 53000,
+  },
+  {
+    first_name: 'Rio',
+    last_name: 'Reptiles',
+    email: 'worker5@zootopia.local',
+    username: 'worker5',
+    job_role: 'zookeeper',
+    salary: 51500,
+  },
+  {
+    first_name: 'Dana',
+    last_name: 'Diaz',
+    email: 'vet1@zootopia.local',
+    username: 'vet1',
+    job_role: 'vet',
+    salary: 95000,
+  },
+  {
+    first_name: 'Elliot',
+    last_name: 'Evans',
+    email: 'vet2@zootopia.local',
+    username: 'vet2',
+    job_role: 'vet',
+    salary: 92000,
   },
 ];
 
@@ -117,17 +159,20 @@ async function insertWorkers(conn, passwordHash) {
       continue;
     }
 
+    const workerTableRole = user.job_role === 'vet' ? 'vet' : user.job_role;
+    const accountRole = user.job_role === 'vet' ? 'vet' : 'worker';
+
     const [workerRes] = await conn.execute(
       `INSERT INTO Worker (supervisor_id, enclosure_id, first_name, last_name, role, hire_date, salary)
        VALUES (NULL, NULL, ?, ?, ?, CURDATE(), ?)`,
-      [user.first_name, user.last_name, user.job_role, Number(user.salary)],
+      [user.first_name, user.last_name, workerTableRole, Number(user.salary)],
     );
     const workerId = workerRes.insertId;
 
     await conn.execute(
       `INSERT INTO UserAccount (worker_id, customer_id, email, username, password, role, is_active)
-       VALUES (?, NULL, ?, ?, ?, 'worker', 1)`,
-      [workerId, user.email.toLowerCase(), user.username, passwordHash],
+       VALUES (?, NULL, ?, ?, ?, ?, 1)`,
+      [workerId, user.email.toLowerCase(), user.username, passwordHash, accountRole],
     );
 
     console.log(`Worker created: ${user.username}`);

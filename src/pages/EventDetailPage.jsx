@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { CalendarDays, ArrowLeft } from 'lucide-react'
+import { apiUrl } from '../apiBase'
 
 function Field({ label, value }) {
   return (
@@ -29,17 +30,17 @@ function formatAdditionalCost(value) {
 }
 
 export default function EventDetailPage() {
-  const { id } = useParams()
+  const { id: eventId } = useParams()
   const [event, setEvent] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
   useEffect(() => {
-    if (!id) return
+    if (!eventId) return
     let cancelled = false
     async function fetchEvent() {
       try {
-        const res = await fetch(`/api/events/${id}`, { credentials: 'include' })
+        const res = await fetch(apiUrl(`/api/events/${eventId}`), { credentials: 'include' })
         if (cancelled) return
         if (res.status === 404) {
           setError('Event not found')
@@ -66,7 +67,7 @@ export default function EventDetailPage() {
     }
     fetchEvent()
     return () => { cancelled = true }
-  }, [id])
+  }, [eventId])
 
   if (loading) {
     return (
@@ -127,7 +128,7 @@ export default function EventDetailPage() {
       ) : null}
 
       <section className="bg-card border border-border rounded-lg p-6 mb-6">
-        <h2 className="font-heading text-lg font-semibold text-foreground mb-4">About</h2>
+        <h2 className="font-heading text-lg font-semibold text-foreground mb-4">Event details</h2>
         <dl className="flex flex-col gap-4">
           <Field label="Date & time" value={formatDateTime(event.event_datetime)} />
           <Field

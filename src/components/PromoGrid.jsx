@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom'
+
 const promos = [
   {
     id: 1,
@@ -21,7 +23,7 @@ const promos = [
     title: 'Map your Adventure',
     cta: 'View our Map',
     image: '/assets/explorer-basecamp.jpg',
-    href: '#map',
+    href: '/maps',
   }, 
 ]
 
@@ -37,15 +39,9 @@ export default function PromoGrid() {
         </div>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
           {promos.map((promo) => (
-            <a
+            <Link
               key={promo.id}
-              href={promo.href}
-              onClick={(e) => {
-              if (promo.id === 3) {
-                e.preventDefault()
-                window.open('/zoo-map.svg', '_blank')
-              }
-            }}
+              to={promo.href}
               className="group relative aspect-[3/4] rounded-lg overflow-hidden shadow-md hover:shadow-xl transition-all duration-300 block"
             >
               <img
@@ -68,7 +64,7 @@ export default function PromoGrid() {
                   {promo.cta} ▸
                 </span>
               </div>
-            </a>
+            </Link>
           ))}
         </div>
       </div>

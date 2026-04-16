@@ -1,8 +1,10 @@
 import { useState, useEffect } from 'react'
 import { Link } from 'react-router-dom'
-import { ShoppingBag, Gift, MapPin, Plus, Minus, ShoppingCart, X, CheckCircle } from 'lucide-react'
-
-const USER_STORAGE_KEY = 'zootopia_user'
+import { apiUrl } from '../apiBase'
+import MemberPriceDisplay from '../components/MemberPriceDisplay'
+import { useMembershipDiscounts } from '../hooks/useMembershipDiscounts'
+import { useStoredUser } from '../hooks/useStoredUser'
+import { ShoppingBag, Gift, MapPin, Plus, Minus, ShoppingCart, X } from 'lucide-react'
 
 function formatTime(value) {
   if (!value) return '—'
@@ -14,7 +16,14 @@ function formatMoney(value) {
   return `$${Number(value).toFixed(2)}`
 }
 
-function CartPanel({ cart, products, shops, onUpdateQty, onCheckout, checkoutState }) {
+function unitAfterDiscount(unitPrice, discountFraction) {
+  const u = Number(unitPrice)
+  const f = Number(discountFraction) || 0
+  if (!Number.isFinite(u) || f <= 0) return u
+  return Math.round(u * (1 - f) * 100) / 100
+}
+
+function CartPanel({ cart, products, shops, onUpdateQty, onCheckout, checkoutState, giftShopDiscountPct }) {
   const [selectedShop, setSelectedShop] = useState('')
 
   const cartItems = Object.entries(cart)
@@ -25,7 +34,10 @@ function CartPanel({ cart, products, shops, onUpdateQty, onCheckout, checkoutSta
     })
     .filter(Boolean)
 
-  const total = cartItems.reduce((sum, i) => sum + Number(i.product_price) * i.qty, 0)
+  const total = cartItems.reduce(
+    (sum, i) => sum + unitAfterDiscount(i.product_price, giftShopDiscountPct) * i.qty,
+    0,
+  )
 
   if (cartItems.length === 0) return null
 
@@ -43,7 +55,7 @@ function CartPanel({ cart, products, shops, onUpdateQty, onCheckout, checkoutSta
                 <li key={item.product_id} className="flex items-center gap-3 text-sm">
                   <span className="flex-1 truncate text-foreground">{item.name}</span>
                   <span className="text-muted-foreground shrink-0">
-                    {formatMoney(item.product_price)} each
+                    <MemberPriceDisplay amount={item.product_price} discountFraction={giftShopDiscountPct} /> each
                   </span>
                   <div className="flex items-center gap-1 shrink-0">
                     <button
@@ -70,8 +82,20 @@ function CartPanel({ cart, products, shops, onUpdateQty, onCheckout, checkoutSta
           </div>
 
           <div className="flex flex-col gap-3 shrink-0 min-w-[200px]">
-            <div className="text-sm font-semibold text-foreground">
-              Total: {formatMoney(total)}
+            <div className="text-sm font-semibold text-foreground tabular-nums">
+              Total:{' '}
+              {giftShopDiscountPct > 0 ? (
+                <>
+                  <span className="line-through text-muted-foreground font-normal mr-2">
+                    {formatMoney(
+                      cartItems.reduce((sum, i) => sum + Number(i.product_price) * i.qty, 0),
+                    )}
+                  </span>
+                  <span className="text-primary">{formatMoney(total)}</span>
+                </>
+              ) : (
+                formatMoney(total)
+              )}
             </div>
             <select
               value={selectedShop}
@@ -85,14 +109,6 @@ function CartPanel({ cart, products, shops, onUpdateQty, onCheckout, checkoutSta
                 </option>
               ))}
             </select>
-            {checkoutState.error && (
-              <p className="text-xs text-red-600 dark:text-red-400">{checkoutState.error}</p>
-            )}
-            {checkoutState.success && (
-              <p className="text-xs text-green-600 dark:text-green-400 flex items-center gap-1">
-                <CheckCircle className="w-3.5 h-3.5" /> Order placed!
-              </p>
-            )}
             <button
               type="button"
               disabled={!selectedShop || checkoutState.loading}
@@ -115,46 +131,36 @@ export default function GiftShopPage() {
   const [error, setError] = useState(null)
   const [cart, setCart] = useState({})
   const [checkoutState, setCheckoutState] = useState({ loading: false, error: null, success: false })
+  const [toast, setToast] = useState(null)
 
-  const user = (() => {
-    try {
-      const s = localStorage.getItem(USER_STORAGE_KEY)
-      return s ? JSON.parse(s) : null
-    } catch {
-      return null
-    }
-  })()
+  const user = useStoredUser()
   const isCustomer = user?.customer_id != null
+  const memberDiscounts = useMembershipDiscounts(isCustomer)
 
   useEffect(() => {
     let cancelled = false
 
     async function fetchAll() {
       try {
-        let shopsRes = await fetch('/api/giftshops', { credentials: 'include' })
-        if (!shopsRes.ok) {
-          shopsRes = await fetch('/api/gift-shops', { credentials: 'include' })
-        }
-        const requests = [shopsRes]
-        if (isCustomer) {
-          requests.push(fetch('/api/products?category=Gift', { credentials: 'include' }))
-        }
-        const responses = await Promise.all(requests)
+        const [shopsRes, prodRes] = await Promise.all([
+          fetch(apiUrl('/api/gift-shops'), { credentials: 'include' }),
+          fetch(apiUrl('/api/products?category=Gift'), { credentials: 'include' }),
+        ])
         if (cancelled) return
 
-        if (!responses[0].ok) {
-          const data = await responses[0].json().catch(() => ({}))
+        if (!shopsRes.ok) {
+          const data = await shopsRes.json().catch(() => ({}))
           setError(data.error || 'Failed to load gift shops')
           return
         }
-        const shopsData = await responses[0].json()
+        const shopsData = await shopsRes.json()
         setGiftShops(Array.isArray(shopsData) ? shopsData : [])
 
-        if (isCustomer && responses[1]) {
-          if (responses[1].ok) {
-            const prodData = await responses[1].json()
-            setProducts(Array.isArray(prodData) ? prodData : [])
-          }
+        if (prodRes.ok) {
+          const prodData = await prodRes.json()
+          setProducts(Array.isArray(prodData) ? prodData : [])
+        } else {
+          setProducts([])
         }
         setError(null)
       } catch {
@@ -166,7 +172,13 @@ export default function GiftShopPage() {
 
     fetchAll()
     return () => { cancelled = true }
-  }, [isCustomer])
+  }, [])
+
+  useEffect(() => {
+    if (!toast) return
+    const t = setTimeout(() => setToast(null), 4500)
+    return () => clearTimeout(t)
+  }, [toast])
 
   function updateQty(productId, qty) {
     setCart((prev) => {
@@ -182,7 +194,7 @@ export default function GiftShopPage() {
   async function handleCheckout(venueId, cartItems) {
     setCheckoutState({ loading: true, error: null, success: false })
     try {
-      const res = await fetch('/api/transactions', {
+      const res = await fetch(apiUrl('/api/transactions'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -194,14 +206,19 @@ export default function GiftShopPage() {
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) {
-        setCheckoutState({ loading: false, error: data.error || 'Checkout failed', success: false })
+        const errorText = data.error || 'Checkout failed'
+        setCheckoutState({ loading: false, error: errorText, success: false })
+        setToast({ kind: 'error', message: errorText })
         return
       }
       setCart({})
       setCheckoutState({ loading: false, error: null, success: true })
-      setTimeout(() => setCheckoutState((s) => ({ ...s, success: false })), 4000)
+      setToast({ kind: 'success', message: 'Gift shop checkout successful.' })
+      setTimeout(() => setCheckoutState((s) => ({ ...s, success: false })), 250)
     } catch {
-      setCheckoutState({ loading: false, error: 'Unable to reach server.', success: false })
+      const errorText = 'Unable to reach server.'
+      setCheckoutState({ loading: false, error: errorText, success: false })
+      setToast({ kind: 'error', message: errorText })
     }
   }
 
@@ -283,17 +300,38 @@ export default function GiftShopPage() {
         </ul>
       )}
 
-      {!isCustomer ? (
-        <div className="bg-muted/50 border border-border rounded-lg p-6 text-center text-muted-foreground text-sm">
-          <Gift className="w-8 h-8 mx-auto mb-2 text-primary/60" />
-          <p>Sign in as a customer to browse and purchase items from our gift shops.</p>
-        </div>
-      ) : products.length > 0 ? (
+      {products.length > 0 ? (
         <div>
-          <h2 className="font-heading text-2xl font-bold text-foreground mb-1">Shop Gift Items</h2>
+          <h2 className="font-heading text-2xl font-bold text-foreground mb-1">
+            {isCustomer ? 'Shop Gift Items' : 'Gift shop items'}
+          </h2>
           <p className="text-muted-foreground text-sm mb-6">
-            Add items to your cart, then select a gift shop at checkout.
+            {isCustomer
+              ? 'Add items to your cart, then select a gift shop at checkout.'
+              : 'Browse what we sell. Sign in as a customer to add items to your cart and purchase.'}
           </p>
+          {!isCustomer && (
+            <div className="mb-6 rounded-lg border border-border bg-muted/40 px-4 py-3 text-sm text-foreground">
+              <Link to="/signin" className="font-medium text-primary hover:underline">
+                Sign in
+              </Link>{' '}
+              to purchase. Guest visitors can browse the catalog only.
+            </div>
+          )}
+          {isCustomer &&
+            !memberDiscounts.loading &&
+            memberDiscounts.tier &&
+            memberDiscounts.gift_shop > 0 && (
+            <div
+              className="mb-6 rounded-lg border border-primary/25 bg-primary/5 px-4 py-3 text-sm text-foreground"
+              role="status"
+            >
+              <span className="font-medium capitalize">{memberDiscounts.tier}</span> membership:{' '}
+              <span className="text-muted-foreground">
+                {Math.round(memberDiscounts.gift_shop * 100)}% off gift shop items at checkout.
+              </span>
+            </div>
+          )}
           <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {products.map((p) => {
               const qty = cart[p.product_id] || 0
@@ -308,41 +346,46 @@ export default function GiftShopPage() {
                         )}
                       </div>
                       <span className="shrink-0 font-semibold text-primary text-sm">
-                        {formatMoney(p.product_price)}
+                        <MemberPriceDisplay
+                          amount={p.product_price}
+                          discountFraction={isCustomer ? memberDiscounts.gift_shop : 0}
+                        />
                       </span>
                     </div>
-                    <div className="flex items-center gap-2 mt-auto">
-                      {qty === 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => updateQty(p.product_id, 1)}
-                          className="flex items-center gap-1.5 font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          Add to cart
-                        </button>
-                      ) : (
-                        <div className="flex items-center gap-2">
+                    {isCustomer && (
+                      <div className="flex items-center gap-2 mt-auto">
+                        {qty === 0 ? (
                           <button
                             type="button"
-                            onClick={() => updateQty(p.product_id, qty - 1)}
-                            className="w-8 h-8 rounded border border-border flex items-center justify-center hover:bg-muted transition-colors"
-                            aria-label="Decrease quantity"
-                          >
-                            {qty === 1 ? <X className="w-3.5 h-3.5" /> : <Minus className="w-3.5 h-3.5" />}
-                          </button>
-                          <span className="w-6 text-center font-semibold text-foreground">{qty}</span>
-                          <button
-                            type="button"
-                            onClick={() => updateQty(p.product_id, qty + 1)}
-                            className="w-8 h-8 rounded border border-border flex items-center justify-center hover:bg-muted transition-colors"
-                            aria-label="Increase quantity"
+                            onClick={() => updateQty(p.product_id, 1)}
+                            className="flex items-center gap-1.5 font-heading text-sm font-semibold tracking-wider px-4 py-2 rounded-sm bg-primary text-primary-foreground hover:opacity-90 transition-opacity"
                           >
                             <Plus className="w-3.5 h-3.5" />
+                            Add to cart
                           </button>
-                        </div>
-                      )}
-                    </div>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => updateQty(p.product_id, qty - 1)}
+                              className="w-8 h-8 rounded border border-border flex items-center justify-center hover:bg-muted transition-colors"
+                              aria-label="Decrease quantity"
+                            >
+                              {qty === 1 ? <X className="w-3.5 h-3.5" /> : <Minus className="w-3.5 h-3.5" />}
+                            </button>
+                            <span className="w-6 text-center font-semibold text-foreground">{qty}</span>
+                            <button
+                              type="button"
+                              onClick={() => updateQty(p.product_id, qty + 1)}
+                              className="w-8 h-8 rounded border border-border flex items-center justify-center hover:bg-muted transition-colors"
+                              aria-label="Increase quantity"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 </li>
               )
@@ -365,7 +408,21 @@ export default function GiftShopPage() {
           onUpdateQty={updateQty}
           onCheckout={handleCheckout}
           checkoutState={checkoutState}
+          giftShopDiscountPct={memberDiscounts.gift_shop}
         />
+      )}
+      {toast && (
+        <div
+          className={`fixed bottom-6 left-1/2 z-[100] w-[min(24rem,calc(100%-2rem))] -translate-x-1/2 rounded-lg border px-4 py-3 text-sm shadow-lg animate-fade-in ${
+            toast.kind === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-950'
+              : 'border-red-200 bg-red-50 text-red-950'
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <p>{toast.message}</p>
+        </div>
       )}
     </div>
   )

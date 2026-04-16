@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { ChevronDown, ChevronUp, Plus, Trash2, Edit2, X, Check } from 'lucide-react'
+import { apiUrl } from '../apiBase'
+import Swal from 'sweetalert2'
 
 const HEALTH_STATUS_COLORS = {
   healthy: 'bg-green-100 text-green-800 dark:bg-green-900/30 dark:text-green-300',
@@ -28,7 +30,7 @@ function formatDate(dateStr) {
 // ── Animals Tab ──────────────────────────────────────────────────────────────
 
 function AddRecordForm({ animalId, onSaved }) {
-  const [form, setForm] = useState({ visit_date: '', diagnosis: '', treatment: '', notes: '', cost: '' })
+  const [form, setForm] = useState({ visit_date: '', diagnosis: '', treatment: '', notes: '', cost: '', isUnderTreatment: false })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState(null)
 
@@ -37,7 +39,7 @@ function AddRecordForm({ animalId, onSaved }) {
     setSaving(true)
     setError(null)
     try {
-      const res = await fetch(`/api/vet/animals/${animalId}/records`, {
+      const res = await fetch(apiUrl(`/api/vet/animals/${animalId}/records`), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -47,11 +49,12 @@ function AddRecordForm({ animalId, onSaved }) {
           treatment: form.treatment || null,
           notes: form.notes || null,
           cost: form.cost !== '' ? Number(form.cost) : null,
+          isUnderTreatment: form.isUnderTreatment,
         }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok) { setError(data.error || 'Failed to save'); return }
-      setForm({ visit_date: '', diagnosis: '', treatment: '', notes: '', cost: '' })
+      setForm({ visit_date: '', diagnosis: '', treatment: '', notes: '', cost: '', isUnderTreatment: false })
       onSaved?.()
     } catch {
       setError('Unable to reach server.')
@@ -119,6 +122,18 @@ function AddRecordForm({ animalId, onSaved }) {
           placeholder="Additional observations…"
         />
       </div>
+      <label className="flex items-center gap-2 cursor-pointer">
+        <input
+          type="checkbox"
+          checked={form.isUnderTreatment}
+          onChange={e => setForm(f => ({ ...f, isUnderTreatment: e.target.checked }))}
+          className="w-4 h-4 accent-primary"
+        />
+        <span className="text-xs font-medium text-foreground">
+          Animal is under active treatment
+          <span className="ml-1 text-muted-foreground">(moves status from Sick → Under observation)</span>
+        </span>
+      </label>
       <button
         type="submit"
         disabled={saving}
@@ -142,7 +157,7 @@ function UpdateHealthForm({ animalId, currentStatus, onUpdated }) {
     setError(null)
     setSuccess(false)
     try {
-      const res = await fetch(`/api/vet/animals/${animalId}/health`, {
+      const res = await fetch(apiUrl(`/api/vet/animals/${animalId}/health`), {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -202,7 +217,7 @@ function AnimalRow({ animal, onHealthUpdated }) {
     setRecordsLoading(true)
     setRecordsError(null)
     try {
-      const res = await fetch(`/api/vet/animals/${animal.animal_id}/records`, { credentials: 'include' })
+      const res = await fetch(apiUrl(`/api/vet/animals/${animal.animal_id}/records`), { credentials: 'include' })
       const data = await res.json().catch(() => [])
       if (!res.ok) { setRecordsError(data.error || 'Failed to load'); return }
       setRecords(Array.isArray(data) ? data : [])
@@ -219,9 +234,19 @@ function AnimalRow({ animal, onHealthUpdated }) {
   }
 
   async function deleteRecord(id) {
+    const confirmed = await Swal.fire({
+      title: 'Are you sure you want to delete this record?',
+      text: "You won't be able to revert this!",
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#30d64174',
+      cancelButtonColor: '#d33',
+      confirmButtonText: 'Delete'
+    })
+    if(!confirmed) return
     setDeletingId(id)
     try {
-      await fetch(`/api/vet/records/${id}`, { method: 'DELETE', credentials: 'include' })
+      await fetch(apiUrl(`/api/vet/records/${id}`), { method: 'DELETE', credentials: 'include' })
       setRecords(r => r.filter(x => x.vet_record_id !== id))
     } catch {
       // ignore
@@ -334,7 +359,7 @@ function AnimalsTab() {
     let cancelled = false
     async function load() {
       try {
-        const res = await fetch('/api/vet/animals', { credentials: 'include' })
+        const res = await fetch(apiUrl('/api/vet/animals'), { credentials: 'include' })
         const data = await res.json().catch(() => [])
         if (cancelled) return
         if (!res.ok) { setError(data.error || 'Failed to load'); return }
@@ -432,7 +457,7 @@ function FeedingSchedulesTab() {
 
   const loadSchedules = useCallback(async () => {
     try {
-      const res = await fetch('/api/vet/feeding-schedules', { credentials: 'include' })
+      const res = await fetch(apiUrl('/api/vet/feeding-schedules'), { credentials: 'include' })
       const data = await res.json().catch(() => [])
       if (!res.ok) { setError(data.error || 'Failed to load'); return }
       setSchedules(Array.isArray(data) ? data : [])
@@ -446,8 +471,8 @@ function FeedingSchedulesTab() {
     async function load() {
       try {
         const [sRes, aRes] = await Promise.all([
-          fetch('/api/vet/feeding-schedules', { credentials: 'include' }),
-          fetch('/api/vet/animals', { credentials: 'include' }),
+          fetch(apiUrl('/api/vet/feeding-schedules'), { credentials: 'include' }),
+          fetch(apiUrl('/api/vet/animals'), { credentials: 'include' }),
         ])
         const [sData, aData] = await Promise.all([sRes.json().catch(() => []), aRes.json().catch(() => [])])
         if (cancelled) return
@@ -468,7 +493,7 @@ function FeedingSchedulesTab() {
     setSaving(true)
     setSaveError(null)
     try {
-      const res = await fetch('/api/vet/feeding-schedules', {
+      const res = await fetch(apiUrl('/api/vet/feeding-schedules'), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
@@ -493,9 +518,19 @@ function FeedingSchedulesTab() {
   }
 
   async function deleteSchedule(id) {
+    const confirmed = await Swal.fire({
+      title: 'Are you sure you want to delete this feeding schedule?',
+      text: "You won't be able to revert this!",
+      icon: 'warning',
+      showCancelButton: true,
+      confirmButtonColor: '#30d64174',
+      cancelButtonColor: '#d33',
+      confirmButtonText: 'Delete'
+    })
+    if (!confirmed) return
     setDeletingId(id)
     try {
-      await fetch(`/api/vet/feeding-schedules/${id}`, { method: 'DELETE', credentials: 'include' })
+      await fetch(apiUrl(`/api/vet/feeding-schedules/${id}`), { method: 'DELETE', credentials: 'include' })
       setSchedules(s => s.filter(x => x.feeding_schedule_id !== id))
     } catch {
       // ignore
@@ -666,15 +701,84 @@ function FeedingSchedulesTab() {
   )
 }
 
+// ── Sick Reports Tab ─────────────────────────────────────────────────────────
+
+function SickReportsTab() {
+  const [reports, setReports] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState(null)
+
+  useEffect(() => {
+    let cancelled = false
+    fetch(apiUrl('/api/vet/sick-reports'), { credentials: 'include' })
+      .then(r => r.json())
+      .then(data => { if (!cancelled) setReports(Array.isArray(data) ? data : []) })
+      .catch(() => { if (!cancelled) setError('Unable to load sick reports.') })
+      .finally(() => { if (!cancelled) setLoading(false) })
+    return () => { cancelled = true }
+  }, [])
+
+  if (loading) return (
+    <div className="flex items-center gap-2 py-8 text-muted-foreground text-sm">
+      <span className="w-4 h-4 border-2 border-primary border-t-transparent rounded-full animate-spin" />
+      Loading sick reports…
+    </div>
+  )
+  if (error) return <p className="py-8 text-sm text-red-600">{error}</p>
+
+  return (
+    <div>
+      <p className="text-sm text-muted-foreground mb-4">
+        {reports.length} pending report{reports.length !== 1 ? 's' : ''} from zookeepers
+      </p>
+      {reports.length === 0 ? (
+        <p className="text-muted-foreground text-sm">No pending sick reports.</p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {reports.map(r => (
+            <div key={r.sick_report_id} className="border border-border rounded-sm p-4 bg-card">
+              <div className="flex items-start justify-between gap-3 flex-wrap">
+                <div>
+                  <span className="font-medium text-foreground">{r.animal_name}</span>
+                  <span className="ml-2 text-xs text-muted-foreground">{r.species_name}</span>
+                  <span className={`ml-2 text-xs px-2 py-0.5 rounded-full font-medium ${healthBadgeClass(r.health_status)}`}>
+                    {r.health_status || 'Unknown'}
+                  </span>
+                </div>
+                <span className="text-xs text-muted-foreground shrink-0">
+                  {r.reported_at ? formatDate(String(r.reported_at)) : '—'}
+                </span>
+              </div>
+              <p className="mt-1 text-xs text-muted-foreground">
+                Reported by: <span className="text-foreground">{r.reporter_first_name} {r.reporter_last_name}</span>
+              </p>
+              {r.notes && <p className="mt-2 text-sm text-foreground/80 italic">"{r.notes}"</p>}
+              <p className="mt-2 text-xs text-muted-foreground">
+                Go to <span className="font-medium text-foreground">Animals &amp; Health</span> → expand the animal → add a vet record to begin treatment. Mark the animal <span className="font-medium text-foreground">Healthy</span> when done to notify the zookeeper.
+              </p>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 // ── Page ─────────────────────────────────────────────────────────────────────
 
 export default function VetDashboard() {
   const [tab, setTab] = useState('animals')
+  const [searchParams] = useSearchParams()
   const [profile, setProfile] = useState(null)
   const [authError, setAuthError] = useState(false)
 
   useEffect(() => {
-    fetch('/api/me', { credentials: 'include' })
+    const t = searchParams.get('tab')
+    if (t) setTab(t)
+  }, [searchParams])
+
+  useEffect(() => {
+    fetch(apiUrl('/api/me'), { credentials: 'include' })
       .then(r => r.ok ? r.json() : Promise.reject(r.status))
       .then(d => {
         if (d.role !== 'vet' && d.role !== 'admin') setAuthError(true)
@@ -732,10 +836,22 @@ export default function VetDashboard() {
         >
           Feeding Schedules
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('sickReports')}
+          className={`font-heading text-sm font-semibold tracking-wider px-5 py-3 border-b-2 transition-colors ${
+            tab === 'sickReports'
+              ? 'border-primary text-primary'
+              : 'border-transparent text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          Sick Reports
+        </button>
       </div>
 
       {tab === 'animals' && <AnimalsTab />}
       {tab === 'feeding' && <FeedingSchedulesTab />}
+      {tab === 'sickReports' && <SickReportsTab />}
     </div>
   )
 }

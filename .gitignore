@@ -11,7 +11,12 @@ dist/
 .env.local
 *.log
 .DS_Store
-
+.cursor/
+.claude/
+.cursorrules
+.code-review-graph/
+Agents.md
+CLAUDE.md
 # Editor
 .idea/
 .vscode/

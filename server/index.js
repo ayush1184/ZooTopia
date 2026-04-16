@@ -3,11 +3,29 @@ import http from 'http';
 import crypto from 'crypto';
 import mysql from 'mysql2/promise';
 import bcrypt from 'bcrypt';
+import {
+  normalizeMembershipTier,
+  membershipTierRank,
+  discountRatesForTier,
+  applyDiscountFraction,
+} from './membershipDiscounts.js';
 
 const port = Number(process.env.API_PORT) || 3001;
 const SESSION_COOKIE_NAME = 'sid';
 const SESSION_MAX_AGE_SEC = 60 * 60 * 24 * 7; // 7 days
 const isProduction = process.env.NODE_ENV === 'production';
+
+// Use SESSION_SAME_SITE=none when the SPA is on a different site than the API (e.g. Vercel → api.…).
+// Browsers require SameSite=None for credentialed cross-site fetch; None implies Secure.
+const SESSION_SAME_SITE =
+  String(process.env.SESSION_SAME_SITE || 'lax').toLowerCase() === 'none' ? 'None' : 'Lax';
+
+function sessionCookieParts(nameValue, maxAgeDirective) {
+  const parts = [nameValue, 'Path=/', 'HttpOnly', `SameSite=${SESSION_SAME_SITE}`];
+  if (SESSION_SAME_SITE === 'None' || isProduction) parts.push('Secure');
+  parts.push(maxAgeDirective);
+  return parts.filter(Boolean);
+}
 
 // Admin UI triggers many GETs; counting them in the same bucket as writes caused 429s during normal use.
 // When enabled, only POST/PUT/PATCH/DELETE are limited; GETs (dropdown data) are excluded.
@@ -67,6 +85,33 @@ function fmtDate(d) {
   return m ? `${m[1]}-${m[2]}-${m[3]}` : null;
 }
 
+/** Today as YYYY-MM-DD in the server process local timezone (for ticket visit_date validation). */
+function todayYmdLocal() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  return `${y}-${mo}-${da}`;
+}
+
+/** Accepts YYYY-MM-DD only; returns normalized string or null if invalid calendar date. */
+function parseYmdDateString(raw) {
+  const m = String(raw ?? '').trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const da = Number(m[3]);
+  const dt = new Date(y, mo - 1, da);
+  if (
+    dt.getFullYear() !== y ||
+    dt.getMonth() !== mo - 1 ||
+    dt.getDate() !== da
+  ) {
+    return null;
+  }
+  return `${m[1]}-${m[2]}-${m[3]}`;
+}
+
 async function hashPassword(password) {
   return bcrypt.hash(password, SALT_ROUNDS);
 }
@@ -91,20 +136,33 @@ function readBody(req) {
   });
 }
 
-const CORS_ORIGIN = process.env.CORS_ORIGIN || 'https://zoo.ayushkrsingh.work';
+// Comma-separated list (e.g. production site + Vercel preview URLs) for browser clients
+// that call the API from a different origin than the static frontend.
+const CORS_ORIGINS = (process.env.CORS_ORIGIN || 'https://zoo.ayushkrsingh.work')
+  .split(',')
+  .map(s => s.trim())
+  .filter(Boolean);
 
-const SECURITY_HEADERS = {
-  'Access-Control-Allow-Origin': CORS_ORIGIN,
-  'Access-Control-Allow-Credentials': 'true',
-  'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type',
-  'X-Content-Type-Options': 'nosniff',
-  'X-Frame-Options': 'DENY',
-  'Referrer-Policy': 'strict-origin-when-cross-origin',
-};
+function corsAllowOrigin(req) {
+  const origin = req.headers.origin;
+  if (typeof origin === 'string' && CORS_ORIGINS.includes(origin)) return origin;
+  return CORS_ORIGINS[0] || '*';
+}
 
-function jsonResponse(res, data, status = 200, extraHeaders = {}) {
-  const headers = { 'Content-Type': 'application/json', ...SECURITY_HEADERS, ...extraHeaders };
+function securityHeaders(req) {
+  return {
+    'Access-Control-Allow-Origin': corsAllowOrigin(req),
+    'Access-Control-Allow-Credentials': 'true',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+  };
+}
+
+function jsonResponse(req, res, data, status = 200, extraHeaders = {}) {
+  const headers = { 'Content-Type': 'application/json', ...securityHeaders(req), ...extraHeaders };
   res.writeHead(status, headers);
   res.end(JSON.stringify(data));
 }
@@ -178,9 +236,10 @@ function checkRateLimit({ ip, bucket, max, windowMs }) {
 }
 
 const server = http.createServer(async (req, res) => {
+  try {
   // Handle CORS preflight for all routes
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, SECURITY_HEADERS);
+    res.writeHead(204, securityHeaders(req));
     res.end();
     return;
   }
@@ -197,6 +256,7 @@ const server = http.createServer(async (req, res) => {
     });
     if (!rl.allowed) {
       jsonResponse(
+        req,
         res,
         { error: 'Too many requests' },
         429,
@@ -214,6 +274,7 @@ const server = http.createServer(async (req, res) => {
     });
     if (!rl.allowed) {
       jsonResponse(
+        req,
         res,
         { error: 'Too many requests' },
         429,
@@ -235,6 +296,7 @@ const server = http.createServer(async (req, res) => {
     });
     if (!rl.allowed) {
       jsonResponse(
+        req,
         res,
         { error: 'Too many requests' },
         429,
@@ -246,43 +308,43 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/api/signup' && req.method === 'POST') {
     const response = await handleSignup(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/signin' && req.method === 'POST') {
     const response = await handleSignin(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/me' && req.method === 'GET') {
     const response = await handleMe(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/me' && req.method === 'PUT') {
     const response = await handleUpdateMe(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/me' && req.method === 'DELETE') {
     const response = await handleDeleteMe(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/signout' && req.method === 'POST') {
     const response = await handleSignout(req);
-    jsonResponse(res, response.data, response.status, response.headers || {});
+    jsonResponse(req, res, response.data, response.status, response.headers || {});
     return;
   }
   if (url.pathname === '/api/animals' && req.method === 'GET') {
     const response = await listAnimals();
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   const animalsIdMatch = url.pathname.match(/^\/api\/animals\/(\d+)$/);
   if (animalsIdMatch && req.method === 'GET') {
     const response = await getAnimal(Number(animalsIdMatch[1]));
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/events' && req.method === 'GET') {
@@ -298,13 +360,35 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === '/api/enclosures' && req.method === 'GET') {
     const response = await listEnclosures();
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   const enclosureIdMatch = url.pathname.match(/^\/api\/enclosures\/(\d+)$/);
   if (enclosureIdMatch && req.method === 'GET') {
     const response = await getEnclosure(Number(enclosureIdMatch[1]));
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/events' && req.method === 'GET') {
+    const response = await listPublicEvents();
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  const publicEventIdMatch = url.pathname.match(/^\/api\/events\/(\d+)$/);
+  if (publicEventIdMatch && req.method === 'GET') {
+    const response = await getPublicEvent(Number(publicEventIdMatch[1]));
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/tickets' && req.method === 'GET') {
+    const response = await listPublicTickets();
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  const publicTicketIdMatch = url.pathname.match(/^\/api\/tickets\/(\d+)$/);
+  if (publicTicketIdMatch && req.method === 'GET') {
+    const response = await getPublicTicket(Number(publicTicketIdMatch[1]));
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/tickets' && req.method === 'GET') {
@@ -325,7 +409,12 @@ const server = http.createServer(async (req, res) => {
     req.method === 'GET'
   ) {
     const response = await listGiftShops();
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/membership-types' && req.method === 'GET') {
+    const response = await listPublicMembershipTypes();
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   const giftShopsIdMatch = url.pathname.match(/^\/api\/giftshops\/(\d+)$/);
@@ -337,56 +426,111 @@ const server = http.createServer(async (req, res) => {
 
   if (url.pathname === '/api/membership' && req.method === 'GET') {
     const response = await listCustomerMembership(req);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/membership-discounts' && req.method === 'GET') {
+    const response = await getMembershipDiscounts(req);
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/my-tickets' && req.method === 'GET') {
+    const response = await listCustomerTickets(req);
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/purchase/tickets' && req.method === 'POST') {
+    const response = await purchaseTickets(req);
+    jsonResponse(req, res, response.data, response.status);
+    return;
+  }
+  if (url.pathname === '/api/purchase/membership' && req.method === 'POST') {
+    const response = await purchaseMembership(req);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/transactions' && req.method === 'GET') {
     const response = await listCustomerTransactions(req);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/worker-transactions' && req.method === 'GET') {
     const response = await listWorkerTransactions(req);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/food-stands' && req.method === 'GET') {
     const response = await listFoodStands();
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/products' && req.method === 'GET') {
     const category = url.searchParams.get('category') || null;
     const response = await listProducts(category);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname === '/api/transactions' && req.method === 'POST') {
     const response = await createTransaction(req);
-    jsonResponse(res, response.data, response.status);
+    jsonResponse(req, res, response.data, response.status);
     return;
   }
   if (url.pathname.startsWith('/api/admin/')) {
     try {
       const response = await handleAdmin(req, url);
-      jsonResponse(res, response.data, response.status, response.headers || {});
+      jsonResponse(req, res, response.data, response.status, response.headers || {});
     } catch (err) {
       console.error('admin route:', err);
-      jsonResponse(res, { error: 'Request failed' }, 500);
+      jsonResponse(req, res, { error: 'Request failed' }, 500);
     }
     return;
   }
   if (url.pathname.startsWith('/api/vet/')) {
     try {
       const response = await handleVet(req, url);
-      jsonResponse(res, response.data, response.status, response.headers || {});
+      jsonResponse(req, res, response.data, response.status, response.headers || {});
     } catch (err) {
       console.error('vet route:', err);
-      jsonResponse(res, { error: 'Request failed' }, 500);
+      jsonResponse(req, res, { error: 'Request failed' }, 500);
     }
     return;
   }
-  jsonResponse(res, { error: 'Not found' }, 404);
+  if (url.pathname.startsWith('/api/worker/')) {
+    try {
+      const response = await handleWorker(req, url);
+      jsonResponse(req, res, response.data, response.status, response.headers || {});
+    } catch (err) {
+      console.error('worker route:', err);
+      jsonResponse(req, res, { error: 'Request failed' }, 500);
+    }
+    return;
+  }
+  if (url.pathname === '/api/my-notifications' && req.method === 'GET') {
+    const response = await listCustomerNotifications(req)
+    jsonResponse(req, res, response.data, response.status)
+    return
+  }
+  const notifReadMatch = url.pathname.match(/^\/api\/my-notifications\/(\d+)\/read$/)
+  if (notifReadMatch && req.method === 'PUT') {
+    const response = await markCustomerNotificationRead(req, Number(notifReadMatch[1]))
+    jsonResponse(req, res, response.data, response.status)
+    return
+  }
+  jsonResponse(req, res, { error: 'Not found' }, 404);
+  } catch (err) {
+    console.error('Unhandled request error:', err);
+    if (!res.headersSent) {
+      jsonResponse(req, res, { error: 'Internal server error' }, 500);
+    }
+  }
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled promise rejection:', reason);
+});
+process.on('uncaughtException', (err) => {
+  console.error('Uncaught exception:', err);
+  process.exit(1);
 });
 
 server.listen(port, () => {
@@ -500,14 +644,7 @@ async function handleSignup(req) {
       username: username.trim(),
       role: 'customer',
     });
-    const cookieParts = [
-      `${SESSION_COOKIE_NAME}=${sid}`,
-      'Path=/',
-      'HttpOnly',
-      'SameSite=Lax',
-      isProduction ? 'Secure' : null,
-      `Max-Age=${SESSION_MAX_AGE_SEC}`,
-    ].filter(Boolean);
+    const cookieParts = sessionCookieParts(`${SESSION_COOKIE_NAME}=${sid}`, `Max-Age=${SESSION_MAX_AGE_SEC}`);
     return {
       data: { success: true, username: username.trim(), role: 'customer', customer_id: customerId },
       status: 201,
@@ -526,7 +663,7 @@ async function handleSignup(req) {
       status: 500,
     };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -595,15 +732,9 @@ async function handleSignin(req) {
         username: username.trim(),
         role: String(user.role ?? '').trim().toLowerCase(),
       });
-      const cookieParts = [
-        `${SESSION_COOKIE_NAME}=${sid}`,
-        'Path=/',
-        'HttpOnly',
-        'SameSite=Lax',
-        isProduction ? 'Secure' : null,
-        `Max-Age=${SESSION_MAX_AGE_SEC}`,
-      ].filter(Boolean);
-      const cookie = cookieParts.join('; ');
+      const cookie = sessionCookieParts(`${SESSION_COOKIE_NAME}=${sid}`, `Max-Age=${SESSION_MAX_AGE_SEC}`).join(
+        '; ',
+      );
       const normRole = String(user.role ?? '').trim().toLowerCase();
       return {
         data: {
@@ -628,15 +759,9 @@ async function handleSignin(req) {
         username: username.trim(),
         role: String(user.role ?? '').trim().toLowerCase(),
       });
-      const cookieParts = [
-        `${SESSION_COOKIE_NAME}=${sid}`,
-        'Path=/',
-        'HttpOnly',
-        'SameSite=Lax',
-        isProduction ? 'Secure' : null,
-        `Max-Age=${SESSION_MAX_AGE_SEC}`,
-      ].filter(Boolean);
-      const cookie = cookieParts.join('; ');
+      const cookie = sessionCookieParts(`${SESSION_COOKIE_NAME}=${sid}`, `Max-Age=${SESSION_MAX_AGE_SEC}`).join(
+        '; ',
+      );
       const normRole = String(user.role ?? '').trim().toLowerCase();
       return {
         data: {
@@ -656,7 +781,7 @@ async function handleSignin(req) {
       status: 500,
     };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -696,7 +821,7 @@ async function handleMe(req) {
     }
     if (session.worker_id != null) {
       const [rows] = await conn.execute(
-        `SELECT w.first_name, w.last_name, w.role AS job_role, w.hire_date, w.salary
+        `SELECT w.first_name, w.last_name, w.role AS job_role, w.hire_date, w.salary, w.enclosure_id
          FROM Worker w WHERE w.worker_id = ? AND w.is_active = 1`,
         [session.worker_id],
       );
@@ -715,13 +840,14 @@ async function handleMe(req) {
           job_role: w.job_role,
           hire_date: fmtDate(w.hire_date),
           salary: w.salary != null ? Number(w.salary) : null,
+          enclosure_id: w.enclosure_id != null ? Number(w.enclosure_id) : null,
         },
         status: 200,
       };
     }
     return { data: { error: 'Unauthorized' }, status: 401 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -731,15 +857,7 @@ async function handleSignout(req) {
   if (sid) {
     sessions.delete(sid);
   }
-  const cookieParts = [
-    `${SESSION_COOKIE_NAME}=`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    isProduction ? 'Secure' : null,
-    'Max-Age=0',
-  ].filter(Boolean);
-  const clearCookie = cookieParts.join('; ');
+  const clearCookie = sessionCookieParts(`${SESSION_COOKIE_NAME}=`, 'Max-Age=0').join('; ');
   return {
     data: { success: true },
     status: 200,
@@ -798,7 +916,7 @@ async function handleUpdateMe(req) {
     console.error('Update me error:', err);
     return { data: { error: 'Update failed. Please try again.' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -821,25 +939,18 @@ async function handleDeleteMe(req) {
     const sid = cookies[SESSION_COOKIE_NAME];
     if (sid) sessions.delete(sid);
 
-    const cookieParts = [
-      `${SESSION_COOKIE_NAME}=`,
-      'Path=/',
-      'HttpOnly',
-      'SameSite=Lax',
-      isProduction ? 'Secure' : null,
-      'Max-Age=0',
-    ].filter(Boolean);
+    const clearCookie = sessionCookieParts(`${SESSION_COOKIE_NAME}=`, 'Max-Age=0').join('; ');
 
     return {
       data: { success: true },
       status: 200,
-      headers: { 'Set-Cookie': cookieParts.join('; ') },
+      headers: { 'Set-Cookie': clearCookie },
     };
   } catch (err) {
     console.error('Delete me error:', err);
     return { data: { error: 'Deletion failed. Please try again.' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -878,8 +989,14 @@ async function requireAdmin(req) {
     }
     return null;
   } finally {
-    conn.release();
+    conn?.release();
   }
+}
+
+async function requireWorker(req) {
+  const session = getSession(req);
+  if (!session?.worker_id) return { data: { error: 'Unauthorized' }, status: 401 };
+  return null;
 }
 
 async function requireVet(req) {
@@ -902,7 +1019,7 @@ async function requireVet(req) {
     }
     return null;
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -922,7 +1039,7 @@ async function listAnimals() {
     console.error('listAnimals:', err);
     return { data: { error: 'Failed to list animals' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1010,6 +1127,7 @@ async function listGiftShops() {
     const [rows] = await conn.execute(
       `SELECT gift_shop_id, name, location, opening_time, closing_time
        FROM GiftShop
+       WHERE is_active = 1
        ORDER BY name`,
     );
     return { data: rows, status: 200 };
@@ -1017,7 +1135,7 @@ async function listGiftShops() {
     console.error('listGiftShops:', err);
     return { data: { error: 'Failed to list gift shops' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1064,7 +1182,7 @@ async function getAnimal(animalId) {
     console.error('getAnimal:', err);
     return { data: { error: 'Failed to load animal' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1081,7 +1199,7 @@ async function listEnclosures() {
     console.error('listEnclosures:', err);
     return { data: { error: 'Failed to list enclosures' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1098,7 +1216,7 @@ async function listFoodStands() {
     console.error('listFoodStands:', err);
     return { data: { error: 'Failed to list food stands' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1123,7 +1241,7 @@ async function listProducts(category) {
     console.error('listProducts:', err);
     return { data: { error: 'Failed to load products' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1199,9 +1317,15 @@ async function createTransaction(req) {
     }
 
     const priceMap = new Map(products.map((p) => [p.product_id, Number(p.product_price)]));
+    const tier = await fetchCustomerMembershipTier(conn, session.customer_id);
+    const rates = discountRatesForTier(tier);
+    const discountFraction = venue_type === 'gift_shop' ? rates.gift_shop : rates.food_stand;
+
     let total = 0;
     for (const item of items) {
-      total += priceMap.get(item.product_id) * item.quantity;
+      const base = priceMap.get(item.product_id);
+      const unit = applyDiscountFraction(base, discountFraction);
+      total += unit * item.quantity;
     }
     total = Math.round(total * 100) / 100;
 
@@ -1217,9 +1341,11 @@ async function createTransaction(req) {
     const transaction_id = txResult.insertId;
 
     for (const item of items) {
+      const base = priceMap.get(item.product_id);
+      const unit = applyDiscountFraction(base, discountFraction);
       await conn.execute(
         'INSERT INTO TransactionItem (transaction_id, product_id, quantity, product_price) VALUES (?, ?, ?, ?)',
-        [transaction_id, item.product_id, item.quantity, priceMap.get(item.product_id)],
+        [transaction_id, item.product_id, item.quantity, unit],
       );
     }
 
@@ -1229,6 +1355,44 @@ async function createTransaction(req) {
     await conn.rollback();
     console.error('createTransaction:', err);
     return { data: { error: 'Failed to create transaction' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function fetchCustomerMembershipTier(conn, customerId) {
+  const [rows] = await conn.execute(
+    `SELECT membership_tier FROM CustomerMembership WHERE customer_id = ? ORDER BY start_date DESC, membership_id DESC LIMIT 1`,
+    [customerId],
+  );
+  if (!rows.length) return null;
+  return normalizeMembershipTier(rows[0].membership_tier);
+}
+
+async function getMembershipDiscounts(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const tier = await fetchCustomerMembershipTier(conn, session.customer_id);
+    const rates = discountRatesForTier(tier);
+    return {
+      data: {
+        tier,
+        discounts: {
+          tickets: rates.tickets,
+          gift_shop: rates.gift_shop,
+          food_stand: rates.food_stand,
+        },
+      },
+      status: 200,
+    };
+  } catch (err) {
+    console.error('getMembershipDiscounts:', err);
+    return { data: { error: 'Failed to load membership discounts' }, status: 500 };
   } finally {
     conn.release();
   }
@@ -1246,7 +1410,7 @@ async function listCustomerMembership(req) {
       `SELECT membership_id, age, price, membership_tier, start_date, benefits
        FROM CustomerMembership
        WHERE customer_id = ?
-       ORDER BY start_date DESC`,
+       ORDER BY start_date DESC, membership_id DESC`,
       [session.customer_id],
     );
 
@@ -1256,7 +1420,240 @@ async function listCustomerMembership(req) {
     console.error('listCustomerMembership:', err);
     return { data: { error: 'Failed to load membership' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
+  }
+}
+
+async function listCustomerTickets(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ticket_id, age, price, valid_days, description, visit_date, date_bought, date_expired
+       FROM Ticket
+       WHERE customer_id = ?
+       ORDER BY ticket_id DESC`,
+      [session.customer_id],
+    );
+    const formatted = (rows || []).map((r) => ({
+      ...r,
+      price: r.price != null ? Number(r.price) : null,
+      visit_date: fmtDate(r.visit_date),
+      date_bought: fmtDate(r.date_bought),
+      date_expired: fmtDate(r.date_expired),
+    }));
+    return { data: formatted, status: 200 };
+  } catch (err) {
+    console.error('listCustomerTickets:', err);
+    return { data: { error: 'Failed to load tickets' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function purchaseTickets(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+
+  const { items, visit_date: visitDateRaw } = body || {};
+  if (!Array.isArray(items) || items.length === 0) {
+    return { data: { error: 'items must be a non-empty array' }, status: 400 };
+  }
+
+  const visitDateStr = parseYmdDateString(visitDateRaw);
+  if (!visitDateStr) {
+    return { data: { error: 'visit_date is required (YYYY-MM-DD)' }, status: 400 };
+  }
+  if (visitDateStr < todayYmdLocal()) {
+    return { data: { error: 'visit_date cannot be in the past' }, status: 400 };
+  }
+
+  const normalized = [];
+  for (const it of items) {
+    const tid = it?.ticket_type_id;
+    const qty = it?.quantity;
+    if (!tid || !Number.isFinite(Number(tid)) || Number(tid) <= 0) {
+      return { data: { error: 'Each item needs a valid ticket_type_id' }, status: 400 };
+    }
+    if (!Number.isFinite(Number(qty)) || qty < 1 || qty > 99) {
+      return { data: { error: 'Each item needs quantity between 1 and 99' }, status: 400 };
+    }
+    normalized.push({ ticket_type_id: Number(tid), quantity: Math.floor(Number(qty)) });
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const typeIds = [...new Set(normalized.map((x) => x.ticket_type_id))];
+    const ph = typeIds.map(() => '?').join(',');
+    const [typeRows] = await conn.execute(
+      `SELECT ticket_type_id, name, price, valid_days, description
+       FROM ticket_type WHERE ticket_type_id IN (${ph}) AND is_active = 1`,
+      typeIds,
+    );
+    const byId = new Map((typeRows || []).map((r) => [r.ticket_type_id, r]));
+    if (byId.size !== typeIds.length) {
+      await conn.rollback();
+      return { data: { error: 'One or more ticket types not found' }, status: 404 };
+    }
+
+    const tier = await fetchCustomerMembershipTier(conn, session.customer_id);
+    const ticketDiscount = discountRatesForTier(tier).tickets;
+
+    let inserted = 0;
+    for (const { ticket_type_id, quantity } of normalized) {
+      const t = byId.get(ticket_type_id);
+      const basePrice = t.price != null ? Number(t.price) : 0;
+      const paidPrice = applyDiscountFraction(basePrice, ticketDiscount);
+      const vdRaw = t.valid_days != null ? Number(t.valid_days) : 0;
+      const vdForWindow = Number.isFinite(vdRaw) && vdRaw > 0 ? Math.floor(vdRaw) : 1;
+      const expiryOffsetDays = vdForWindow - 1;
+      for (let i = 0; i < quantity; i++) {
+        await conn.execute(
+          `INSERT INTO Ticket (customer_id, age, price, valid_days, description, visit_date, date_bought, date_expired)
+           VALUES (?, ?, ?, ?, ?, ?, CURDATE(), DATE_ADD(?, INTERVAL ? DAY))`,
+          [
+            session.customer_id,
+            t.name,
+            paidPrice,
+            t.valid_days != null ? Number(t.valid_days) : 0,
+            t.description ?? null,
+            visitDateStr,
+            visitDateStr,
+            expiryOffsetDays,
+          ],
+        );
+        inserted += 1;
+      }
+    }
+
+    await conn.commit();
+    return { data: { success: true, tickets_created: inserted }, status: 201 };
+  } catch (err) {
+    await conn.rollback();
+    console.error('purchaseTickets:', err);
+    return { data: { error: 'Failed to purchase tickets' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function purchaseMembership(req) {
+  const session = getSession(req);
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 };
+  }
+
+  let body;
+  try {
+    body = await readBody(req);
+  } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+
+  const mid = body?.membership_type_id;
+  if (!mid || !Number.isFinite(Number(mid)) || Number(mid) <= 0) {
+    return { data: { error: 'membership_type_id is required' }, status: 400 };
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT membership_type_id, name, price, duration_months, benefits
+       FROM membership_type WHERE membership_type_id = ? AND is_active = 1`,
+      [Number(mid)],
+    );
+    if (!rows.length) {
+      return { data: { error: 'Membership type not found' }, status: 404 };
+    }
+
+    const m = rows[0];
+    const newCatalog = m.price != null ? Number(m.price) : 0;
+
+    const [currentRows] = await conn.execute(
+      `SELECT membership_tier, price
+       FROM CustomerMembership
+       WHERE customer_id = ?
+       ORDER BY start_date DESC, membership_id DESC
+       LIMIT 1`,
+      [session.customer_id],
+    );
+
+    let amountToCharge = newCatalog;
+    if (currentRows.length > 0) {
+      const cur = currentRows[0];
+      const [tierMatch] = await conn.execute(
+        `SELECT price FROM membership_type WHERE name = ? AND is_active = 1`,
+        [cur.membership_tier],
+      );
+      let currentCatalog;
+      if (tierMatch.length > 0 && tierMatch[0].price != null) {
+        currentCatalog = Number(tierMatch[0].price);
+      } else {
+        const cr = membershipTierRank(cur.membership_tier);
+        const [allTypes] = await conn.execute(
+          `SELECT name, price FROM membership_type WHERE is_active = 1`,
+        );
+        const ranked = (allTypes || []).filter((row) => {
+          const r = membershipTierRank(row.name);
+          return r > 0 && r <= cr;
+        });
+        if (ranked.length > 0) {
+          currentCatalog = Math.max(
+            ...ranked.map((row) => (row.price != null ? Number(row.price) : 0)),
+          );
+        } else {
+          currentCatalog = Number(cur.price);
+        }
+      }
+      if (newCatalog <= currentCatalog) {
+        return {
+          data: {
+            error:
+              'You already have this membership or a higher tier. You can only upgrade to a more expensive plan and pay the price difference.',
+          },
+          status: 400,
+        };
+      }
+      amountToCharge = newCatalog - currentCatalog;
+    }
+
+    const priceInt = Math.round(amountToCharge);
+    const startStr = fmtDate(new Date());
+
+    await conn.execute(
+      `INSERT INTO CustomerMembership (customer_id, age, price, membership_tier, start_date, benefits)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+      [
+        session.customer_id,
+        'Member',
+        priceInt,
+        m.name,
+        startStr,
+        m.benefits ?? null,
+      ],
+    );
+
+    return { data: { success: true, amount_charged: priceInt }, status: 201 };
+  } catch (err) {
+    console.error('purchaseMembership:', err);
+    return { data: { error: 'Failed to purchase membership' }, status: 500 };
+  } finally {
+    conn?.release();
   }
 }
 
@@ -1329,7 +1726,7 @@ async function listCustomerTransactions(req) {
     console.error('listCustomerTransactions:', err);
     return { data: { error: 'Failed to load transactions' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1407,8 +1804,245 @@ async function listWorkerTransactions(req) {
     console.error('listWorkerTransactions:', err);
     return { data: { error: 'Failed to load worker transactions' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
+}
+
+async function workerListAnimals(req) {
+  const session = getSession(req);
+  const conn = await pool.getConnection();
+  try {
+    const [wRows] = await conn.execute(
+      'SELECT enclosure_id FROM Worker WHERE worker_id = ? AND is_active = 1',
+      [session.worker_id],
+    );
+    const encId = wRows[0]?.enclosure_id;
+    let sql = `SELECT a.animal_id, a.name, a.common_name AS species_name, a.health_status,
+              e.name AS enclosure_name
+       FROM Animal a
+       JOIN Enclosure e ON a.enclosure_id = e.enclosure_id
+       WHERE a.is_active = 1 AND e.is_active = 1`;
+    const params = [];
+    if (encId != null) {
+      sql += ' AND a.enclosure_id = ?';
+      params.push(Number(encId));
+    }
+    sql += ' ORDER BY a.common_name, a.name';
+    const [rows] = await conn.execute(sql, params);
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('workerListAnimals:', err);
+    return { data: { error: 'Failed to list animals' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function workerReportSick(req) {
+  const session = getSession(req);
+  let body;
+  try { body = await readBody(req); } catch {
+    return { data: { error: 'Invalid JSON' }, status: 400 };
+  }
+  const { animal_id, notes } = body || {};
+  if (!animal_id) return { data: { error: 'Missing required field: animal_id' }, status: 400 };
+  const conn = await pool.getConnection();
+  try {
+    const [workerRows] = await conn.execute(
+      'SELECT enclosure_id FROM Worker WHERE worker_id = ? AND is_active = 1',
+      [session.worker_id],
+    );
+    if (!workerRows.length) {
+      return { data: { error: 'Unauthorized' }, status: 401 };
+    }
+    const assignedEnc = workerRows[0].enclosure_id;
+
+    const [animals] = await conn.execute(
+      'SELECT animal_id, health_status, enclosure_id FROM Animal WHERE animal_id = ? AND is_active = 1',
+      [Number(animal_id)],
+    );
+    if (!Array.isArray(animals) || animals.length === 0) {
+      return { data: { error: 'Animal not found' }, status: 404 };
+    }
+    if (assignedEnc != null) {
+      if (Number(animals[0].enclosure_id) !== Number(assignedEnc)) {
+        return { data: { error: 'Not your enclosure' }, status: 403 };
+      }
+    }
+    const [existing] = await conn.execute(
+      `SELECT sick_report_id FROM SickReport WHERE animal_id = ? AND worker_id = ? AND status = 'pending'`,
+      [Number(animal_id), session.worker_id],
+    );
+    if (existing.length > 0) {
+      return { data: { error: 'You already have a pending report for this animal' }, status: 409 };
+    }
+    const [r] = await conn.execute(
+      'INSERT INTO SickReport (animal_id, worker_id, notes) VALUES (?, ?, ?)',
+      [Number(animal_id), session.worker_id, notes ? String(notes).trim() : null],
+    );
+    // Trigger trg_sick_report_auto_status handles the health_status update automatically
+    return { data: { success: true, sick_report_id: r.insertId }, status: 201 };
+  } catch (err) {
+    console.error('workerReportSick:', err);
+    return { data: { error: 'Failed to submit sick report' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function listCustomerNotifications(req) {
+  const session = getSession(req)
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 }
+  }
+  const conn = await pool.getConnection()
+  try {
+    const today = new Date().toISOString().slice(0, 10)
+    const [rows] = await conn.execute(
+      `SELECT notification_id, message, is_read, created_at
+       FROM CustomerNotification
+       WHERE customer_id = ?
+       AND DATE(created_at) <= ?
+       ORDER BY created_at DESC`,
+      [session.customer_id, today]
+    )
+    return { data: rows, status: 200 }
+  } catch (err) {
+    console.error('listCustomerNotifications:', err)
+    return { data: { error: 'Failed to load notifications' }, status: 500 }
+  } finally {
+    conn?.release()
+  }
+}
+
+async function markCustomerNotificationRead(req, notificationId) {
+  const session = getSession(req)
+  if (!session?.customer_id) {
+    return { data: { error: 'Unauthorized' }, status: 401 }
+  }
+  const conn = await pool.getConnection()
+  try {
+    const [r] = await conn.execute(
+      'UPDATE CustomerNotification SET is_read = 1 WHERE notification_id = ? AND customer_id = ?',
+      [notificationId, session.customer_id]
+    )
+    if (r.affectedRows === 0) return { data: { error: 'Notification not found' }, status: 404 }
+    return { data: { success: true }, status: 200 }
+  } catch (err) {
+    console.error('markCustomerNotificationRead:', err)
+    return { data: { error: 'Failed to update notification' }, status: 500 }
+  } finally {
+    conn?.release()
+  }
+}
+
+async function workerListNotifications(req) {
+  const session = getSession(req);
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT wn.notification_id, wn.message, wn.is_read, wn.created_at,
+              a.name AS animal_name, a.common_name AS species_name, wn.animal_id
+       FROM WorkerNotification wn
+       JOIN Animal a ON wn.animal_id = a.animal_id
+       WHERE wn.worker_id = ?
+       ORDER BY wn.created_at DESC`,
+      [session.worker_id],
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('workerListNotifications:', err);
+    return { data: { error: 'Failed to load notifications' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function workerMarkNotificationRead(req, notificationId) {
+  const session = getSession(req);
+  const conn = await pool.getConnection();
+  try {
+    const [r] = await conn.execute(
+      'UPDATE WorkerNotification SET is_read = 1 WHERE notification_id = ? AND worker_id = ?',
+      [notificationId, session.worker_id],
+    );
+    if (r.affectedRows === 0) return { data: { error: 'Notification not found' }, status: 404 };
+    return { data: { success: true }, status: 200 };
+  } catch (err) {
+    console.error('workerMarkNotificationRead:', err);
+    return { data: { error: 'Failed to update notification' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function workerGetAnimalVetRecords(req, animalId) {
+  const session = getSession(req);
+  const conn = await pool.getConnection();
+  try {
+    const [workerRows] = await conn.execute(
+      'SELECT enclosure_id FROM Worker WHERE worker_id = ? AND is_active = 1',
+      [session.worker_id],
+    );
+    if (!workerRows.length) {
+      return { data: { error: 'Unauthorized' }, status: 401 };
+    }
+    const assignedEnc = workerRows[0].enclosure_id;
+    if (assignedEnc == null) {
+      return { data: { error: 'Not your enclosure' }, status: 403 };
+    }
+
+    const [animalRows] = await conn.execute(
+      'SELECT animal_id, enclosure_id FROM Animal WHERE animal_id = ? AND is_active = 1',
+      [animalId],
+    );
+    if (!animalRows.length) {
+      return { data: { error: 'Animal not found' }, status: 404 };
+    }
+    if (Number(animalRows[0].enclosure_id) !== Number(assignedEnc)) {
+      return { data: { error: 'Not your enclosure' }, status: 403 };
+    }
+
+    const [rows] = await conn.execute(
+      `SELECT vr.vet_record_id, vr.visit_date, vr.diagnosis, vr.treatment, vr.notes, vr.cost,
+              w.first_name, w.last_name
+       FROM VetRecord vr
+       LEFT JOIN Worker w ON vr.worker_id = w.worker_id AND w.is_active = 1
+       JOIN Animal a ON a.animal_id = vr.animal_id
+       WHERE vr.animal_id = ?
+         AND a.is_active = 1
+       ORDER BY vr.visit_date DESC`,
+      [animalId],
+    );
+    return {
+      data: rows.map(r => ({ ...r, visit_date: fmtDate(r.visit_date) })),
+      status: 200,
+    };
+  } catch (err) {
+    console.error('workerGetAnimalVetRecords:', err);
+    return { data: { error: 'Failed to load vet records' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function handleWorker(req, url) {
+  const forbidden = await requireWorker(req);
+  if (forbidden) return forbidden;
+
+  const path = url.pathname;
+  const method = req.method;
+  const notifReadMatch = path.match(/^\/api\/worker\/notifications\/(\d+)\/read$/);
+  const animalVetRecordsMatch = path.match(/^\/api\/worker\/animals\/(\d+)\/vet-records$/);
+
+  if (path === '/api/worker/animals' && method === 'GET') return workerListAnimals(req);
+  if (animalVetRecordsMatch && method === 'GET')
+    return workerGetAnimalVetRecords(req, Number(animalVetRecordsMatch[1]));
+  if (path === '/api/worker/report-sick' && method === 'POST') return workerReportSick(req);
+  if (path === '/api/worker/notifications' && method === 'GET') return workerListNotifications(req);
+  if (notifReadMatch && method === 'PUT') return workerMarkNotificationRead(req, Number(notifReadMatch[1]));
+
+  return { data: { error: 'Not found' }, status: 404 };
 }
 
 async function getEnclosure(enclosureId) {
@@ -1454,7 +2088,128 @@ async function getEnclosure(enclosureId) {
     console.error('getEnclosure:', err);
     return { data: { error: 'Failed to load enclosure' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
+  }
+}
+
+async function listPublicEvents() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ev.event_id, ev.name, ev.description, ev.event_datetime, ev.duration_minutes, ev.enclosure_id, e.name AS enclosure_name
+       FROM Event ev
+       JOIN Enclosure e ON e.enclosure_id = ev.enclosure_id
+       WHERE ev.is_active = 1 AND e.is_active = 1
+       ORDER BY ev.event_datetime ASC, ev.event_id ASC`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('listPublicEvents:', err);
+    return { data: { error: 'Failed to list events' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function getPublicEvent(eventId) {
+  if (!Number.isFinite(eventId) || eventId <= 0) {
+    return { data: { error: 'Invalid event id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ev.event_id, ev.name, ev.description, ev.event_datetime, ev.duration_minutes, ev.enclosure_id, e.name AS enclosure_name
+       FROM Event ev
+       JOIN Enclosure e ON e.enclosure_id = ev.enclosure_id
+       WHERE ev.event_id = ? AND ev.is_active = 1 AND e.is_active = 1`,
+      [eventId],
+    );
+    if (rows.length === 0) {
+      return { data: { error: 'Event not found' }, status: 404 };
+    }
+    return { data: rows[0], status: 200 };
+  } catch (err) {
+    console.error('getPublicEvent:', err);
+    return { data: { error: 'Failed to load event' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+function mapTicketTypeRow(r) {
+  return {
+    ticket_id: r.ticket_type_id,
+    age_group: r.name,
+    price: r.price,
+    valid_days: r.valid_days,
+    description: r.description,
+  };
+}
+
+function mapPublicMembershipTypeRow(r) {
+  return {
+    membership_type_id: r.membership_type_id,
+    name: r.name,
+    price: r.price != null ? Number(r.price) : null,
+    duration_months: r.duration_months,
+    benefits: r.benefits,
+  };
+}
+
+async function listPublicMembershipTypes() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT membership_type_id, name, price, duration_months, benefits
+       FROM membership_type WHERE is_active = 1 ORDER BY price ASC, membership_type_id ASC`,
+    );
+    const data = (rows || []).map(mapPublicMembershipTypeRow);
+    return { data, status: 200 };
+  } catch (err) {
+    console.error('listPublicMembershipTypes:', err);
+    return { data: { error: 'Failed to load membership types' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function listPublicTickets() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ticket_type_id, name, price, valid_days, description
+       FROM ticket_type WHERE is_active = 1 ORDER BY name`,
+    );
+    const data = (rows || []).map(mapTicketTypeRow);
+    return { data, status: 200 };
+  } catch (err) {
+    console.error('listPublicTickets:', err);
+    return { data: { error: 'Failed to load tickets' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
+}
+
+async function getPublicTicket(ticketId) {
+  if (!Number.isFinite(ticketId) || ticketId <= 0) {
+    return { data: { error: 'Invalid ticket id' }, status: 400 };
+  }
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT ticket_type_id, name, price, valid_days, description
+       FROM ticket_type WHERE ticket_type_id = ? AND is_active = 1`,
+      [ticketId],
+    );
+    if (rows.length === 0) {
+      return { data: { error: 'Ticket not found' }, status: 404 };
+    }
+    return { data: mapTicketTypeRow(rows[0]), status: 200 };
+  } catch (err) {
+    console.error('getPublicTicket:', err);
+    return { data: { error: 'Failed to load ticket' }, status: 500 };
+  } finally {
+    conn?.release();
   }
 }
 
@@ -1478,7 +2233,7 @@ async function handleAdmin(req, url) {
   if (path === '/api/admin/reports' && method === 'GET')
     return await adminListReports();
   if (reportIdMatch && method === 'GET')
-    return await adminGetReport(reportIdMatch[1]);
+    return await adminGetReport(reportIdMatch[1], url);
 
   if (path === '/api/admin/species' && method === 'GET')
     return await adminListSpecies();
@@ -1575,6 +2330,11 @@ const ADMIN_REPORTS = [
     description: 'Counts of feeding schedules, vet records, and events per worker.',
     view: 'v_worker_workload',
   },
+  {
+    id: 'financial_summary',
+    label: 'Financial summary',
+    description: 'Earned revenue vs expenses by category with optional date range.',
+  },
 ];
 
 async function adminListReports() {
@@ -1584,23 +2344,243 @@ async function adminListReports() {
   };
 }
 
-async function adminGetReport(reportId) {
+/** Column order when a report returns zero rows (must match view SELECT lists). */
+const REPORT_COLUMNS = {
+  animal_health_summary: [
+    'animal_id',
+    'animal_name',
+    'species',
+    'enclosure_name',
+    'health_status',
+    'latest_visit_date',
+    'latest_diagnosis',
+    'latest_treatment',
+    'total_vet_spend',
+  ],
+  revenue_breakdown_by_venue: [
+    'venue_type',
+    'venue_id',
+    'venue_name',
+    'total_revenue',
+    'top_product_id',
+    'top_product_name',
+    'top_product_qty',
+    'top_product_revenue',
+  ],
+  worker_workload: [
+    'worker_id',
+    'worker_name',
+    'role',
+    'enclosure_name',
+    'feeding_schedule_count',
+    'vet_record_count',
+    'events_count',
+    'total_responsibilities',
+  ],
+  financial_summary: [
+    'flow_type',
+    'source_type',
+    'category',
+    'record_count',
+    'total_amount',
+  ],
+};
+
+function isValidDateFormat(s) {
+  return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+}
+
+/** Rejects impossible calendar dates (e.g. 2025-02-30) so MySQL never throws. */
+function isCalendarDateString(s) {
+  if (!isValidDateFormat(s)) return false;
+  const [y, m, d] = s.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d));
+  return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
+}
+
+async function adminGetReport(reportId, url) {
   const def = ADMIN_REPORTS.find((r) => r.id === reportId);
   if (!def) return { data: { error: 'Unknown report' }, status: 404 };
 
+  const rawFrom = url?.searchParams?.get('from') ?? null;
+  const rawTo = url?.searchParams?.get('to') ?? null;
+  const hasFromParam = rawFrom != null && String(rawFrom).trim() !== '';
+  const hasToParam = rawTo != null && String(rawTo).trim() !== '';
+
+  const fromDate =
+    hasFromParam && isValidDateFormat(rawFrom) && isCalendarDateString(rawFrom) ? rawFrom : null;
+  const toDate = hasToParam && isValidDateFormat(rawTo) && isCalendarDateString(rawTo) ? rawTo : null;
+
+  const rawVenueType = url?.searchParams?.get('venue_type') ?? null;
+  const venueType = ['GiftShop', 'FoodStand'].includes(rawVenueType) ? rawVenueType : null;
+
+  const emptyReportPayload = () => ({
+    data: {
+      report: { id: def.id, label: def.label },
+      columns: REPORT_COLUMNS[def.id] ?? [],
+      rows: [],
+    },
+    status: 200,
+  });
+
+  if ((def.id === 'revenue_breakdown_by_venue' || def.id === 'financial_summary') && (hasFromParam || hasToParam)) {
+    if (hasFromParam && (!isValidDateFormat(rawFrom) || !isCalendarDateString(rawFrom))) {
+      return emptyReportPayload();
+    }
+    if (hasToParam && (!isValidDateFormat(rawTo) || !isCalendarDateString(rawTo))) {
+      return emptyReportPayload();
+    }
+    if (fromDate && toDate && fromDate > toDate) {
+      return emptyReportPayload();
+    }
+  }
+
   const conn = await pool.getConnection();
   try {
-    const [rows] = await conn.execute(`SELECT * FROM ${def.view} LIMIT 500`);
-    const columns =
+    let queryStr;
+    let queryParams = [];
+
+    if (def.id === 'revenue_breakdown_by_venue' && (fromDate || toDate || venueType)) {
+      const dateClauses = [];
+      if (fromDate) { dateClauses.push('DATE(t.transaction_time) >= ?'); queryParams.push(fromDate); }
+      if (toDate)   { dateClauses.push('DATE(t.transaction_time) <= ?'); queryParams.push(toDate); }
+      const dateWhere = dateClauses.length ? ' AND ' + dateClauses.join(' AND ') : '';
+
+      const venueTypeWhere = venueType === 'GiftShop'
+        ? ' AND t.gift_shop_id IS NOT NULL'
+        : venueType === 'FoodStand'
+        ? ' AND t.food_stand_id IS NOT NULL'
+        : '';
+
+      queryStr = `
+        WITH sales AS (
+          SELECT
+            CASE WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop'
+                 WHEN t.food_stand_id IS NOT NULL THEN 'FoodStand'
+                 ELSE 'Unknown' END AS venue_type,
+            COALESCE(t.gift_shop_id, t.food_stand_id) AS venue_id,
+            COALESCE(gs.name, fs.name) AS venue_name,
+            ti.product_id,
+            SUM(ti.quantity) AS qty_sold,
+            SUM(ti.quantity * ti.product_price) AS product_revenue
+          FROM \`Transaction\` t
+          JOIN TransactionItem ti ON ti.transaction_id = t.transaction_id
+          LEFT JOIN GiftShop gs ON gs.gift_shop_id = t.gift_shop_id AND gs.is_active = 1
+          LEFT JOIN FoodStand fs ON fs.food_stand_id = t.food_stand_id AND fs.is_active = 1
+          WHERE (t.gift_shop_id IS NOT NULL OR t.food_stand_id IS NOT NULL)
+            AND (
+              (t.gift_shop_id IS NOT NULL AND gs.gift_shop_id IS NOT NULL)
+              OR (t.food_stand_id IS NOT NULL AND fs.food_stand_id IS NOT NULL)
+            )
+            ${dateWhere}${venueTypeWhere}
+          GROUP BY
+            CASE WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop'
+                 WHEN t.food_stand_id IS NOT NULL THEN 'FoodStand'
+                 ELSE 'Unknown' END,
+            COALESCE(t.gift_shop_id, t.food_stand_id),
+            COALESCE(gs.name, fs.name),
+            ti.product_id
+        ),
+        totals AS (
+          SELECT venue_type, venue_id, venue_name, SUM(product_revenue) AS total_revenue
+          FROM sales GROUP BY venue_type, venue_id, venue_name
+        ),
+        ranked AS (
+          SELECT s.*, RANK() OVER (PARTITION BY s.venue_type, s.venue_id ORDER BY s.qty_sold DESC) AS rnk
+          FROM sales s
+        )
+        SELECT t.venue_type, t.venue_id, t.venue_name, t.total_revenue,
+               r.product_id AS top_product_id, p.name AS top_product_name,
+               r.qty_sold AS top_product_qty, r.product_revenue AS top_product_revenue
+        FROM totals t
+        JOIN ranked r ON r.venue_type = t.venue_type AND r.venue_id = t.venue_id
+                      AND r.venue_name = t.venue_name AND r.rnk = 1
+        LEFT JOIN Product p ON p.product_id = r.product_id
+        LIMIT 500
+      `;
+    } else if (def.id === 'financial_summary') {
+      const txDate = [];
+      const memDate = [];
+      const vetDate = [];
+      if (fromDate) {
+        txDate.push('DATE(t.transaction_time) >= ?');  queryParams.push(fromDate);
+        memDate.push('start_date >= ?');               queryParams.push(fromDate);
+        vetDate.push('visit_date >= ?');               queryParams.push(fromDate);
+      }
+      if (toDate) {
+        txDate.push('DATE(t.transaction_time) <= ?');  queryParams.push(toDate);
+        memDate.push('start_date <= ?');               queryParams.push(toDate);
+        vetDate.push('visit_date <= ?');               queryParams.push(toDate);
+      }
+      const txWhere  = txDate.length  ? ' AND ' + txDate.join(' AND ')  : '';
+      const memWhere = memDate.length ? ' AND ' + memDate.join(' AND ') : '';
+      const vetWhere = vetDate.length ? ' AND ' + vetDate.join(' AND ') : '';
+
+      queryStr = `
+        WITH transactions_earned AS (
+          SELECT
+            'earned' AS flow_type,
+            CASE WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop' ELSE 'FoodStand' END AS source_type,
+            'Store Sales' AS category,
+            COUNT(DISTINCT t.transaction_id) AS record_count,
+            SUM(t.total_amount) AS total_amount
+          FROM \`Transaction\` t
+          WHERE (t.gift_shop_id IS NOT NULL OR t.food_stand_id IS NOT NULL)${txWhere}
+          GROUP BY CASE WHEN t.gift_shop_id IS NOT NULL THEN 'GiftShop' ELSE 'FoodStand' END
+        ),
+        memberships_earned AS (
+          SELECT
+            'earned' AS flow_type,
+            'Memberships' AS source_type,
+            'Membership Sales' AS category,
+            COUNT(*) AS record_count,
+            SUM(price) AS total_amount
+          FROM CustomerMembership
+          WHERE 1=1${memWhere}
+        ),
+        tickets_earned AS (
+          SELECT
+            'earned' AS flow_type,
+            'Tickets' AS source_type,
+            'Admission Tickets' AS category,
+            COUNT(*) AS record_count,
+            SUM(price) AS total_amount
+          FROM Ticket
+        ),
+        vet_expenses AS (
+          SELECT
+            'expense' AS flow_type,
+            'VetCosts' AS source_type,
+            'Veterinary Care' AS category,
+            COUNT(*) AS record_count,
+            SUM(COALESCE(cost, 0)) AS total_amount
+          FROM VetRecord
+          WHERE 1=1${vetWhere}
+        )
+        SELECT * FROM transactions_earned
+        UNION ALL SELECT * FROM memberships_earned
+        UNION ALL SELECT * FROM tickets_earned
+        UNION ALL SELECT * FROM vet_expenses
+        LIMIT 500
+      `;
+    } else {
+      queryStr = `SELECT * FROM ${def.view} LIMIT 500`;
+    }
+
+    const [rows] = await conn.execute(queryStr, queryParams);
+    let columns =
       Array.isArray(rows) && rows.length > 0 && rows[0] && typeof rows[0] === 'object'
         ? Object.keys(rows[0])
         : [];
+    if (Array.isArray(rows) && rows.length === 0 && REPORT_COLUMNS[def.id]) {
+      columns = REPORT_COLUMNS[def.id];
+    }
     return { data: { report: { id: def.id, label: def.label }, columns, rows }, status: 200 };
   } catch (err) {
     console.error('adminGetReport:', err);
     return { data: { error: 'Failed to load report' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1658,7 +2638,7 @@ async function adminUpdateSpecies(req, speciesId) {
     console.error('adminUpdateSpecies:', err);
     return { data: { error: 'Failed to update species' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1702,7 +2682,7 @@ async function adminUpdateEnclosure(req, enclosureId) {
     console.error('adminUpdateEnclosure:', err);
     return { data: { error: 'Failed to update enclosure' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1741,7 +2721,7 @@ async function adminUpdateTicketType(req, ticketTypeId) {
     console.error('adminUpdateTicketType:', err);
     return { data: { error: 'Failed to update ticket type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1780,7 +2760,7 @@ async function adminUpdateMembershipType(req, membershipTypeId) {
     console.error('adminUpdateMembershipType:', err);
     return { data: { error: 'Failed to update membership type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1830,7 +2810,7 @@ async function adminUpdateAnimal(req, animalId) {
     console.error('adminUpdateAnimal:', err);
     return { data: { error: 'Failed to update animal' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1877,7 +2857,7 @@ async function adminUpdateEvent(req, eventId) {
     console.error('adminUpdateEvent:', err);
     return { data: { error: 'Failed to update event' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1916,7 +2896,7 @@ async function adminUpdateGiftShop(req, giftShopId) {
     console.error('adminUpdateGiftShop:', err);
     return { data: { error: 'Failed to update gift shop' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -1955,7 +2935,7 @@ async function adminUpdateFoodStand(req, foodStandId) {
     console.error('adminUpdateFoodStand:', err);
     return { data: { error: 'Failed to update food stand' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2010,7 +2990,7 @@ async function adminUpdateWorker(req, workerId) {
     console.error('adminUpdateWorker:', err);
     return { data: { error: 'Failed to update worker' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2030,7 +3010,7 @@ async function adminDeleteSpecies(speciesId) {
     console.error('adminDeleteSpecies:', err);
     return { data: { error: 'Failed to deactivate species' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2065,7 +3045,7 @@ async function adminDeleteEnclosure(enclosureId) {
     console.error('adminDeleteEnclosure:', err);
     return { data: { error: 'Failed to deactivate enclosure' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2080,7 +3060,7 @@ async function adminListTicketTypes() {
     console.error('adminListTicketTypes:', err);
     return { data: { error: 'Failed to list ticket types' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2100,7 +3080,7 @@ async function adminDeleteTicketType(ticketTypeId) {
     console.error('adminDeleteTicketType:', err);
     return { data: { error: 'Failed to deactivate ticket type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2115,7 +3095,7 @@ async function adminListMembershipTypes() {
     console.error('adminListMembershipTypes:', err);
     return { data: { error: 'Failed to list membership types' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2135,7 +3115,7 @@ async function adminDeleteMembershipType(membershipTypeId) {
     console.error('adminDeleteMembershipType:', err);
     return { data: { error: 'Failed to deactivate membership type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2154,7 +3134,7 @@ async function adminListEvents() {
     console.error('adminListEvents:', err);
     return { data: { error: 'Failed to list events' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2174,7 +3154,7 @@ async function adminDeleteEvent(eventId) {
     console.error('adminDeleteEvent:', err);
     return { data: { error: 'Failed to deactivate event' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2189,7 +3169,7 @@ async function adminListGiftShops() {
     console.error('adminListGiftShops:', err);
     return { data: { error: 'Failed to list gift shops' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2209,7 +3189,7 @@ async function adminDeleteGiftShop(giftShopId) {
     console.error('adminDeleteGiftShop:', err);
     return { data: { error: 'Failed to deactivate gift shop' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2224,7 +3204,7 @@ async function adminListFoodStands() {
     console.error('adminListFoodStands:', err);
     return { data: { error: 'Failed to list food stands' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2244,7 +3224,7 @@ async function adminDeleteFoodStand(foodStandId) {
     console.error('adminDeleteFoodStand:', err);
     return { data: { error: 'Failed to deactivate food stand' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2264,7 +3244,7 @@ async function adminListWorkers() {
     console.error('adminListWorkers:', err);
     return { data: { error: 'Failed to list workers' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2291,7 +3271,7 @@ async function adminDeleteWorker(workerId) {
     console.error('adminDeleteWorker:', err);
     return { data: { error: 'Failed to deactivate worker' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2311,7 +3291,7 @@ async function adminListAnimals() {
     console.error('adminListAnimals:', err);
     return { data: { error: 'Failed to list animals' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2341,7 +3321,7 @@ async function adminDeleteAnimal(animalId) {
     console.error('adminDeleteAnimal:', err);
     return { data: { error: 'Failed to deactivate animal' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2359,7 +3339,7 @@ async function adminListSpecies() {
       status: 500,
     };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2394,7 +3374,7 @@ async function adminCreateSpecies(req) {
     console.error('adminCreateSpecies:', err);
     return { data: { error: 'Failed to create species' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2406,7 +3386,7 @@ async function adminListEnclosures() {
     );
     return { data: rows, status: 200 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2459,7 +3439,7 @@ async function adminCreateEnclosure(req) {
     console.error('adminCreateEnclosure:', err);
     return { data: { error: 'Failed to create enclosure' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2514,7 +3494,7 @@ async function adminCreateAnimal(req) {
     console.error('adminCreateAnimal:', err);
     return { data: { error: 'Failed to create animal' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2568,7 +3548,7 @@ async function adminCreateEvent(req) {
     console.error('adminCreateEvent:', err);
     return { data: { error: 'Failed to create event' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2599,7 +3579,7 @@ async function adminCreateTicketType(req) {
     console.error('adminCreateTicketType:', err);
     return { data: { error: 'Failed to create ticket type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2633,7 +3613,7 @@ async function adminCreateMembershipType(req) {
     console.error('adminCreateMembershipType:', err);
     return { data: { error: 'Failed to create membership type' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2670,7 +3650,7 @@ async function adminCreateGiftShop(req) {
     console.error('adminCreateGiftShop:', err);
     return { data: { error: 'Failed to create gift shop' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2707,7 +3687,7 @@ async function adminCreateFoodStand(req) {
     console.error('adminCreateFoodStand:', err);
     return { data: { error: 'Failed to create food stand' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2780,7 +3760,7 @@ async function adminCreateWorker(req) {
     console.error('adminCreateWorker:', err);
     return { data: { error: 'Failed to create worker' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2817,8 +3797,33 @@ async function handleVet(req, url) {
     return vetCreateFeedingSchedule(req, session.worker_id);
   if (feedingScheduleIdMatch && method === 'DELETE')
     return vetDeleteFeedingSchedule(Number(feedingScheduleIdMatch[1]));
+  if (path === '/api/vet/sick-reports' && method === 'GET')
+    return vetListSickReports();
 
   return { data: { error: 'Not found' }, status: 404 };
+}
+
+async function vetListSickReports() {
+  const conn = await pool.getConnection();
+  try {
+    const [rows] = await conn.execute(
+      `SELECT sr.sick_report_id, sr.animal_id, sr.worker_id, sr.reported_at,
+              sr.notes, sr.status,
+              a.name AS animal_name, a.common_name AS species_name, a.health_status,
+              w.first_name AS reporter_first_name, w.last_name AS reporter_last_name
+       FROM SickReport sr
+       JOIN Animal a ON sr.animal_id = a.animal_id
+       JOIN Worker w ON sr.worker_id = w.worker_id
+       WHERE sr.status = 'pending'
+       ORDER BY sr.reported_at DESC`,
+    );
+    return { data: rows, status: 200 };
+  } catch (err) {
+    console.error('vetListSickReports:', err);
+    return { data: { error: 'Failed to list sick reports' }, status: 500 };
+  } finally {
+    conn?.release();
+  }
 }
 
 async function vetListAnimals() {
@@ -2847,7 +3852,7 @@ async function vetListAnimals() {
     console.error('vetListAnimals:', err);
     return { data: { error: 'Failed to list animals' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2873,7 +3878,7 @@ async function vetGetAnimalRecords(animalId) {
     console.error('vetGetAnimalRecords:', err);
     return { data: { error: 'Failed to load vet records' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2884,7 +3889,7 @@ async function vetCreateRecord(req, animalId, workerId) {
   } catch {
     return { data: { error: 'Invalid JSON' }, status: 400 };
   }
-  const { visit_date, diagnosis, treatment, notes, cost } = body || {};
+  const { visit_date, diagnosis, treatment, notes, cost, isUnderTreatment } = body || {};
   if (!visit_date || !diagnosis) {
     return { data: { error: 'Missing required fields: visit_date, diagnosis' }, status: 400 };
   }
@@ -2898,8 +3903,8 @@ async function vetCreateRecord(req, animalId, workerId) {
       return { data: { error: 'Animal not found' }, status: 404 };
     }
     const [r] = await conn.execute(
-      `INSERT INTO VetRecord (animal_id, worker_id, visit_date, diagnosis, treatment, notes, cost)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO VetRecord (animal_id, worker_id, visit_date, diagnosis, treatment, notes, cost, isUnderTreatment)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         animalId,
         workerId || null,
@@ -2908,14 +3913,23 @@ async function vetCreateRecord(req, animalId, workerId) {
         treatment ? String(treatment).trim() : null,
         notes ? String(notes).trim() : null,
         cost != null && cost !== '' ? Number(cost) : null,
+        isUnderTreatment ? 1 : 0,
       ],
     );
+    // If starting active treatment, move status from Sick → Under observation
+    if (isUnderTreatment) {
+      await conn.execute(
+        `UPDATE Animal SET health_status = 'Under observation'
+         WHERE animal_id = ? AND is_active = 1 AND health_status = 'Sick'`,
+        [animalId],
+      );
+    }
     return { data: { success: true, vet_record_id: r.insertId }, status: 201 };
   } catch (err) {
     console.error('vetCreateRecord:', err);
     return { data: { error: 'Failed to create vet record' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2949,7 +3963,7 @@ async function vetUpdateRecord(req, recordId) {
     console.error('vetUpdateRecord:', err);
     return { data: { error: 'Failed to update vet record' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2962,7 +3976,7 @@ async function vetDeleteRecord(recordId) {
     console.error('vetDeleteRecord:', err);
     return { data: { error: 'Failed to delete vet record' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -2989,7 +4003,7 @@ async function vetUpdateAnimalHealth(req, animalId) {
     console.error('vetUpdateAnimalHealth:', err);
     return { data: { error: 'Failed to update health status' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -3011,7 +4025,7 @@ async function vetListFeedingSchedules() {
     console.error('vetListFeedingSchedules:', err);
     return { data: { error: 'Failed to list feeding schedules' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -3055,7 +4069,7 @@ async function vetCreateFeedingSchedule(req, workerId) {
     console.error('vetCreateFeedingSchedule:', err);
     return { data: { error: 'Failed to create feeding schedule' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }
 
@@ -3068,6 +4082,6 @@ async function vetDeleteFeedingSchedule(scheduleId) {
     console.error('vetDeleteFeedingSchedule:', err);
     return { data: { error: 'Failed to delete feeding schedule' }, status: 500 };
   } finally {
-    conn.release();
+    conn?.release();
   }
 }

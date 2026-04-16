@@ -1,4 +1,4 @@
-import { Routes, Route } from 'react-router-dom'
+import { Routes, Route, Navigate } from 'react-router-dom'
 import Header from './components/Header'
 import HeroBanner from './components/HeroBanner'
 import ZooHoursBar from './components/ZooHoursBar'
@@ -24,6 +24,9 @@ import TransactionsPage from './pages/TransactionsPage'
 import WorkerTransactionsPage from './pages/WorkerTransactionsPage'
 import VetDashboard from './pages/VetDashboard'
 import AdminReportsPage from './pages/AdminReportsPage'
+import MembershipPage from './pages/MembershipPage'
+import SupportPage from './pages/SupportPage'
+import MapPage from './pages/MapPage'
 
 function App() {
   const homeElement = (
@@ -44,7 +47,19 @@ function App() {
           <Route path="/signin" element={homeElement} />
           <Route path="/signup" element={homeElement} />
           <Route path="/visit" element={<VisitPage />} />
-          <Route path="/settings" element={<SettingsPage />} />
+          <Route path="/maps" element={<MapPage />} />
+          <Route path="/support" element={<SupportPage />} />
+          <Route path="/donate" element={<Navigate to="/support" replace />} />
+          <Route path="/contact" element={<Navigate to="/visit#contact" replace />} />
+          <Route path="/membership" element={<MembershipPage />} />
+          <Route path="/settings" element={<SettingsPage section="index" />} />
+          <Route path="/settings-profile" element={<SettingsPage section="profile" />} />
+          <Route path="/settings-tickets" element={<SettingsPage section="tickets" />} />
+          <Route path="/settings-membership" element={<SettingsPage section="membership" />} />
+          <Route path="/settings-transactions" element={<SettingsPage section="transactions" />} />
+          <Route path="/settings-health" element={<SettingsPage section="health" />} />
+          <Route path="/settings-notifications" element={<SettingsPage section="notifications" />} />
+          <Route path="/settings-danger-zone" element={<Navigate to="/settings-profile" replace />} />
           <Route path="/animals/featured" element={<FeaturedSpeciesPage />} />
           <Route path="/animals/encounters" element={<AnimalEncountersPage />} />
           <Route path="/animals" element={<AnimalsPage />} />

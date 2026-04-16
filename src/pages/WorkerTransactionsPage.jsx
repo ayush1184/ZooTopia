@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import { apiUrl } from '../apiBase'
+import { useStoredUser } from '../hooks/useStoredUser'
 import { Receipt, ShoppingBag, UtensilsCrossed } from 'lucide-react'
 
 function formatDateTime(dateStr) {
@@ -17,16 +19,19 @@ function formatMoney(value) {
 }
 
 export default function WorkerTransactionsPage() {
+  const storedUser = useStoredUser()
   const [transactions, setTransactions] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState(null)
 
   useEffect(() => {
     let cancelled = false
+    setLoading(true)
+    setError(null)
 
     async function fetchTransactions() {
       try {
-        const res = await fetch('/api/worker-transactions', { credentials: 'include' })
+        const res = await fetch(apiUrl('/api/worker-transactions'), { credentials: 'include' })
         if (cancelled) return
 
         if (!res.ok) {
@@ -53,7 +58,7 @@ export default function WorkerTransactionsPage() {
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [storedUser])
 
   if (loading) {
     return (

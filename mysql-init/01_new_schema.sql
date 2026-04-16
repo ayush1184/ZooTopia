@@ -8,6 +8,9 @@ SET FOREIGN_KEY_CHECKS = 0;
 DROP VIEW IF EXISTS v_worker_assignments;
 DROP VIEW IF EXISTS v_enclosure_occupancy;
 DROP VIEW IF EXISTS v_animal_overview;
+DROP VIEW IF EXISTS v_animal_health_summary;
+DROP VIEW IF EXISTS v_revenue_breakdown_by_venue;
+DROP VIEW IF EXISTS v_worker_workload;
 
 -- Drop old tables (from previous design)
 DROP TABLE IF EXISTS admission_ticket;
@@ -22,6 +25,9 @@ DROP TABLE IF EXISTS ticket_type;
 DROP TABLE IF EXISTS zookeeper_assignment;
 
 -- Drop tables that are being recreated with the new schema
+DROP TABLE IF EXISTS CustomerNotification;
+DROP TABLE IF EXISTS WorkerNotification;
+DROP TABLE IF EXISTS SickReport;
 DROP TABLE IF EXISTS VetRecord;
 DROP TABLE IF EXISTS FeedingSchedule;
 DROP TABLE IF EXISTS Ticket;
@@ -37,6 +43,7 @@ DROP TABLE IF EXISTS Customer;
 DROP TABLE IF EXISTS GiftShop;
 DROP TABLE IF EXISTS FoodStand;
 DROP TABLE IF EXISTS Enclosure;
+
 
 -- Also drop any legacy lowercase table names
 DROP TABLE IF EXISTS animal;
@@ -157,6 +164,7 @@ CREATE TABLE VetRecord (
     treatment       TEXT,
     notes           TEXT,
     cost            DECIMAL(10,2),
+    isUnderTreatment BOOLEAN        NOT NULL DEFAULT 0,
     CONSTRAINT fk_vetrecord_animal
         FOREIGN KEY (animal_id) REFERENCES Animal(animal_id)
         ON UPDATE CASCADE ON DELETE CASCADE,
@@ -192,6 +200,9 @@ CREATE TABLE Ticket (
     price           DECIMAL(10,2)   NOT NULL,
     valid_days      INT             NOT NULL,
     description     TEXT,
+    visit_date      DATE            NOT NULL,
+    date_bought     DATE            NOT NULL,
+    date_expired    DATE            NOT NULL,
     CONSTRAINT fk_ticket_customer
         FOREIGN KEY (customer_id) REFERENCES Customer(customer_id)
         ON UPDATE CASCADE ON DELETE CASCADE
@@ -316,70 +327,182 @@ CREATE TABLE UserAccount (
 ) ENGINE=InnoDB;
 
 -- =========================
+-- Sick reporting
+-- =========================
+
+CREATE TABLE SickReport (
+    sick_report_id  INT AUTO_INCREMENT PRIMARY KEY,
+    animal_id       INT          NOT NULL,
+    worker_id       INT          NOT NULL,
+    reported_at     DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    notes           TEXT,
+    status          VARCHAR(50)  NOT NULL DEFAULT 'pending',
+    CONSTRAINT fk_sickreport_animal
+        FOREIGN KEY (animal_id) REFERENCES Animal(animal_id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_sickreport_worker
+        FOREIGN KEY (worker_id) REFERENCES Worker(worker_id)
+        ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE WorkerNotification (
+    notification_id INT AUTO_INCREMENT PRIMARY KEY,
+    worker_id       INT          NOT NULL,
+    animal_id       INT          NOT NULL,
+    sick_report_id  INT          NOT NULL,
+    message         TEXT         NOT NULL,
+    is_read         TINYINT(1)   NOT NULL DEFAULT 0,
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_notif_worker
+        FOREIGN KEY (worker_id) REFERENCES Worker(worker_id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_notif_animal
+        FOREIGN KEY (animal_id) REFERENCES Animal(animal_id)
+        ON UPDATE CASCADE ON DELETE CASCADE,
+    CONSTRAINT fk_notif_sickreport
+        FOREIGN KEY (sick_report_id) REFERENCES SickReport(sick_report_id)
+        ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE CustomerNotification (
+    notification_id INT AUTO_INCREMENT PRIMARY KEY,
+    customer_id     INT          NOT NULL,
+    message         TEXT         NOT NULL,
+    is_read         TINYINT(1)   NOT NULL DEFAULT 0,
+    created_at      DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    CONSTRAINT fk_custnotif_customer
+        FOREIGN KEY (customer_id) REFERENCES Customer(customer_id)
+        ON UPDATE CASCADE ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- =========================
 -- Triggers
 -- =========================
 
 DROP TRIGGER IF EXISTS trg_animal_insert;
 DROP TRIGGER IF EXISTS trg_animal_delete;
 DROP TRIGGER IF EXISTS trg_animal_update_enclosure;
--- Backwards-compat for older init scripts (pre-renaming)
 DROP TRIGGER IF EXISTS trg_after_animal_insert;
 DROP TRIGGER IF EXISTS trg_after_animal_delete;
+DROP TRIGGER IF EXISTS trg_sick_report_auto_status;
+DROP TRIGGER IF EXISTS trg_animal_healthy_notify;
+DROP TRIGGER IF EXISTS trg_membership_expiry_notification;
+DROP TRIGGER IF EXISTS trg_after_animal_delete;
 
--- Increment on animal arrival
+
 DELIMITER $$
 
-CREATE TRIGGER trg_animal_insert
-AFTER INSERT ON Animal
+-- Trigger 1: When a zookeeper files a SickReport, automatically mark the animal as Sick
+--            (unless the vet has already flagged it as Under observation or worse).
+--            This ensures the animal appears highlighted on the vet dashboard immediately.
+
+CREATE TRIGGER trg_sick_report_auto_status
+AFTER INSERT ON SickReport
 FOR EACH ROW
 BEGIN
-  DECLARE v_enc_id INT;
-  SET v_enc_id = NEW.enclosure_id;
+  -- Update animal health status to Sick
+  UPDATE Animal
+  SET health_status = 'Sick'
+  WHERE animal_id = NEW.animal_id
+    AND is_active = 1
+    AND health_status NOT IN ('Sick', 'Under observation', 'Injured');
 
-  UPDATE Enclosure
-  SET    current_occupancy = current_occupancy + 1
-  WHERE  enclosure_id = v_enc_id;
+  -- Send notification to all active vets
+  INSERT INTO WorkerNotification (worker_id, animal_id, sick_report_id, message)
+  SELECT w.worker_id,
+         NEW.animal_id,
+         NEW.sick_report_id,
+         CONCAT('URGENT: Animal "', a.name, '" has been reported sick.')
+  FROM Worker w
+  JOIN Animal a ON a.animal_id = NEW.animal_id
+  WHERE w.is_active = 1
+    AND w.role = 'vet';
 END$$
 
--- Decrement on animal removal
+-- Trigger 2: When a vet marks an animal as Healthy, notify every zookeeper who filed
+--            a pending SickReport for that animal, then mark those reports resolved.
 
-CREATE TRIGGER trg_animal_delete
-AFTER DELETE ON Animal
-FOR EACH ROW
-BEGIN
-  DECLARE v_enc_id INT;
-  SET v_enc_id = OLD.enclosure_id;
-
-  UPDATE Enclosure
-  SET    current_occupancy = GREATEST(current_occupancy - 1, 0)
-  WHERE  enclosure_id = v_enc_id;
-END$$
-
-
--- Handle enclosure transfer (animal moves between enclosures)
-
-CREATE TRIGGER trg_animal_update_enclosure
+CREATE TRIGGER trg_animal_healthy_notify
 AFTER UPDATE ON Animal
 FOR EACH ROW
 BEGIN
-  DECLARE v_old_enc_id INT;
-  DECLARE v_new_enc_id INT;
-  SET v_old_enc_id = OLD.enclosure_id;
-  SET v_new_enc_id = NEW.enclosure_id;
+  IF (OLD.health_status IS NULL OR LOWER(OLD.health_status) <> 'healthy')
+     AND LOWER(NEW.health_status) = 'healthy' THEN
 
-  IF v_old_enc_id <> v_new_enc_id THEN
-    UPDATE Enclosure
-    SET    current_occupancy = GREATEST(current_occupancy - 1, 0)
-    WHERE  enclosure_id = v_old_enc_id;
+    INSERT INTO WorkerNotification
+           (worker_id, animal_id, sick_report_id, message, created_at)
+    SELECT sr.worker_id,
+           NEW.animal_id,
+           sr.sick_report_id,
+           CONCAT(
+               NEW.name,
+               ' (',
+               COALESCE(NEW.common_name, 'unknown species'),
+               ') has been treated by the vet and is now Healthy. Ready to return to normal care.'
+           ),
+           NOW()
+    FROM   SickReport sr
+    WHERE  sr.animal_id = NEW.animal_id
+      AND  sr.status    = 'pending';
 
-    UPDATE Enclosure
-    SET    current_occupancy = current_occupancy + 1
-    WHERE  enclosure_id = v_new_enc_id;
+    UPDATE SickReport
+    SET    status = 'resolved'
+    WHERE  animal_id = NEW.animal_id
+      AND  status    = 'pending';
+
   END IF;
 END$$
 
-DELIMITER ;
 
+
+-- Trigger 3: Membership expiry notification. When a new membership is purchased,
+--            calculate the expiry date and schedule a reminder 7 days prior.
+
+CREATE TRIGGER trg_membership_expiry_notification
+AFTER INSERT ON CustomerMembership
+FOR EACH ROW
+BEGIN
+  DECLARE v_duration INT;
+  DECLARE v_end_date DATE;
+  DECLARE v_notify_date DATE;
+
+  SELECT duration_months INTO v_duration
+  FROM membership_type
+  WHERE name = NEW.membership_tier
+  AND is_active = 1
+  LIMIT 1;
+
+  IF v_duration IS NOT NULL AND v_duration > 0 THEN
+    SET v_end_date = DATE_ADD(NEW.start_date, INTERVAL v_duration MONTH);
+    SET v_notify_date = DATE_SUB(v_end_date, INTERVAL 7 DAY);
+
+    IF v_notify_date >= CURDATE() THEN
+      INSERT INTO CustomerNotification (customer_id, message, is_read, created_at)
+      VALUES (
+        NEW.customer_id,
+        CONCAT('Your ', NEW.membership_tier, ' membership expires on ', v_end_date, '. Renew to keep your benefits!'),
+        0,
+        v_notify_date
+      );
+    END IF;
+  END IF;
+END$$
+
+-- Trigger 4: When an animal is deleted, notify all active workers
+CREATE TRIGGER trg_after_animal_delete
+AFTER DELETE ON Animal
+FOR EACH ROW
+BEGIN
+  INSERT INTO WorkerNotification (worker_id, animal_id, sick_report_id, message)
+  SELECT w.worker_id,
+         OLD.animal_id,
+         0,
+         CONCAT('Animal "', OLD.name, '" has been removed from the zoo.')
+  FROM Worker w
+  WHERE w.is_active = 1;
+END$$
+
+DELIMITER ;
 
 -- =========================
 -- Reports (Views)
@@ -390,7 +513,9 @@ CREATE VIEW v_animal_health_summary AS
 SELECT
   a.animal_id,
   a.name AS animal_name,
+  a.common_name AS species,
   e.name AS enclosure_name,
+  a.health_status,
   vr_latest.visit_date AS latest_visit_date,
   vr_latest.diagnosis AS latest_diagnosis,
   vr_latest.treatment AS latest_treatment,
@@ -498,6 +623,7 @@ SELECT
   w.worker_id,
   CONCAT(w.first_name, ' ', w.last_name) AS worker_name,
   w.role,
+  enc.name AS enclosure_name,
   COALESCE(fs_cnt.feeding_schedule_count, 0) AS feeding_schedule_count,
   COALESCE(vr_cnt.vet_record_count, 0) AS vet_record_count,
   COALESCE(ev_cnt.events_count, 0) AS events_count,
@@ -507,6 +633,7 @@ SELECT
     + COALESCE(ev_cnt.events_count, 0)
   ) AS total_responsibilities
 FROM Worker w
+LEFT JOIN Enclosure enc ON enc.enclosure_id = w.enclosure_id
 LEFT JOIN (
   SELECT worker_id, COUNT(*) AS feeding_schedule_count
   FROM FeedingSchedule
