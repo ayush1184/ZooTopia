@@ -147,7 +147,6 @@ ZooTopia/
 | `/admin/reports` | Admin reports |
 | `/settings*` | Settings hub (profile, tickets, membership, transactions, health, notifications; admin UI for admins) |
 
-Legacy redirects: `/donate` → `/support`, `/contact` → `/visit#contact`, `/settings-danger-zone` → `/settings-profile`.
 
 ## API overview
 
@@ -193,5 +192,3 @@ Private / proprietary (see repository owner).
 - Repository: [https://github.com/ayush1184/ZooTopia](https://github.com/ayush1184/ZooTopia)
 
 ---
-
-Additional maintainer context lives in `CLAUDE.md` / `AGENTS.md` (architecture, auth patterns, how to add routes).
