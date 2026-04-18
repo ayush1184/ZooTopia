@@ -1,8 +1,8 @@
 import { useState, useEffect, useMemo } from 'react'
 import { Link } from 'react-router-dom'
-import { PawPrint, MapPin, Search, User } from 'lucide-react'
+import { PawPrint, MapPin, Search } from 'lucide-react'
 import { apiUrl } from '../apiBase'
-
+import { USER_STORAGE_KEY } from '../ticketCart'
 
 export default function AnimalsPage() {
   const [animals, setAnimals] = useState([])
@@ -11,7 +11,7 @@ export default function AnimalsPage() {
   const [search, setSearch] = useState('')
   const [user, setUser] = useState(() => {
     try {
-      const s = localStorage.getItem('zootopia_user')
+      const s = localStorage.getItem(USER_STORAGE_KEY)
       return s ? JSON.parse(s) : null
     } catch {
       return null

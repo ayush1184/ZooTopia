@@ -2,7 +2,6 @@ export default function Footer() {
   return (
     <footer className="bg-zoo-dark text-zoo-dark-foreground py-6">
       <div className="max-w-7xl mx-auto px-4">
-        {/*Section */}
         <div className="pt-0 flex flex-col md:items-center gap-4">
 
           {/* Logo */}

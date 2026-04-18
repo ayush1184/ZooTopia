@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { PawPrint, ArrowLeft, History, X, Stethoscope } from 'lucide-react'
 import { apiUrl } from '../apiBase'
+import { USER_STORAGE_KEY } from '../ticketCart'
 
 function Field({ label, value }) {
   return (
@@ -48,7 +49,7 @@ export default function AnimalDetailPage() {
   const [error, setError] = useState(null)
   const [user, setUser] = useState(() => {
     try {
-      const s = localStorage.getItem('zootopia_user')
+      const s = localStorage.getItem(USER_STORAGE_KEY)
       return s ? JSON.parse(s) : null
     } catch {
       return null

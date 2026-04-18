@@ -2308,13 +2308,9 @@ const REPORT_COLUMNS = {
   ],
 };
 
-function isValidDateFormat(s) {
-  return typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
-}
-
 /** Rejects impossible calendar dates (e.g. 2025-02-30) so MySQL never throws. */
 function isCalendarDateString(s) {
-  if (!isValidDateFormat(s)) return false;
+  if (typeof s !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
   const [y, m, d] = s.split('-').map(Number);
   const dt = new Date(Date.UTC(y, m - 1, d));
   return dt.getUTCFullYear() === y && dt.getUTCMonth() === m - 1 && dt.getUTCDate() === d;
@@ -2329,9 +2325,8 @@ async function adminGetReport(reportId, url) {
   const hasFromParam = rawFrom != null && String(rawFrom).trim() !== '';
   const hasToParam = rawTo != null && String(rawTo).trim() !== '';
 
-  const fromDate =
-    hasFromParam && isValidDateFormat(rawFrom) && isCalendarDateString(rawFrom) ? rawFrom : null;
-  const toDate = hasToParam && isValidDateFormat(rawTo) && isCalendarDateString(rawTo) ? rawTo : null;
+  const fromDate = hasFromParam && isCalendarDateString(rawFrom) ? rawFrom : null;
+  const toDate = hasToParam && isCalendarDateString(rawTo) ? rawTo : null;
 
   const rawVenueType = url?.searchParams?.get('venue_type') ?? null;
   const venueType = ['GiftShop', 'FoodStand'].includes(rawVenueType) ? rawVenueType : null;
@@ -2346,10 +2341,10 @@ async function adminGetReport(reportId, url) {
   });
 
   if ((def.id === 'revenue_breakdown_by_venue' || def.id === 'financial_summary') && (hasFromParam || hasToParam)) {
-    if (hasFromParam && (!isValidDateFormat(rawFrom) || !isCalendarDateString(rawFrom))) {
+    if (hasFromParam && !isCalendarDateString(rawFrom)) {
       return emptyReportPayload();
     }
-    if (hasToParam && (!isValidDateFormat(rawTo) || !isCalendarDateString(rawTo))) {
+    if (hasToParam && !isCalendarDateString(rawTo)) {
       return emptyReportPayload();
     }
     if (fromDate && toDate && fromDate > toDate) {
@@ -2515,9 +2510,8 @@ function parseReportRowContext(body) {
   const rawTo = ctx.to ?? null;
   const hasFromParam = rawFrom != null && String(rawFrom).trim() !== '';
   const hasToParam = rawTo != null && String(rawTo).trim() !== '';
-  const fromDate =
-    hasFromParam && isValidDateFormat(rawFrom) && isCalendarDateString(rawFrom) ? rawFrom : null;
-  const toDate = hasToParam && isValidDateFormat(rawTo) && isCalendarDateString(rawTo) ? rawTo : null;
+  const fromDate = hasFromParam && isCalendarDateString(rawFrom) ? rawFrom : null;
+  const toDate = hasToParam && isCalendarDateString(rawTo) ? rawTo : null;
   const rawVenueType = ctx.venue_type ?? null;
   const venueType = ['GiftShop', 'FoodStand'].includes(rawVenueType) ? rawVenueType : null;
   return { fromDate, toDate, venueType };

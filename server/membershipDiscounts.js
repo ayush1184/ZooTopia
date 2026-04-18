@@ -36,7 +36,7 @@ export function discountRatesForTier(tier) {
   return { tickets: 0, food_stand: 0, gift_shop: 0 };
 }
 
-export function roundMoney(n) {
+function roundMoney(n) {
   return Math.round(Number(n) * 100) / 100;
 }
 

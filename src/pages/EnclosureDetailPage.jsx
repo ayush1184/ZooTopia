@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { apiUrl } from '../apiBase'
+import { USER_STORAGE_KEY } from '../ticketCart'
 import { Castle, MapPin, PawPrint, CalendarDays, ArrowLeft } from 'lucide-react'
 
 function formatDateTime(dateStr) {
@@ -31,7 +32,7 @@ export default function EnclosureDetailPage() {
   const [error, setError] = useState(null)
   const [user, setUser] = useState(() => {
     try {
-      const s = localStorage.getItem('zootopia_user')
+      const s = localStorage.getItem(USER_STORAGE_KEY)
       return s ? JSON.parse(s) : null
     } catch {
       return null

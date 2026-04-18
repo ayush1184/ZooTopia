@@ -2,9 +2,7 @@ import { useState, useEffect, useRef } from 'react'
 import { useNavigate, useLocation, Link } from 'react-router-dom'
 import { Menu, X, LogOut, Stethoscope, BarChart3, User, Ticket, CreditCard, Receipt, HeartPulse, Bell } from 'lucide-react'
 import { apiUrl } from '../apiBase'
-
-const USER_STORAGE_KEY = 'zootopia_user'
-const AUTH_CHANGED_EVENT = 'zootopia-auth-changed'
+import { AUTH_CHANGED_EVENT, USER_STORAGE_KEY } from '../ticketCart'
 
 function getInitials(username) {
   if (!username || !username.length) return '?'
@@ -56,6 +54,14 @@ const navLinks = [
   },
 ]
 
+/** Main nav items hidden for staff accounts (worker sign-in: worker / vet / admin). */
+const STAFF_HIDDEN_VISITOR_NAV_HREFS = new Set(['/tickets', '/membership', '/enclosures', '/foodstands', '/giftshops'])
+
+function getNavLinksForUser(user) {
+  if (user?.worker_id == null) return navLinks
+  return navLinks.filter((item) => item.href && !STAFF_HIDDEN_VISITOR_NAV_HREFS.has(item.href))
+}
+
 function getSettingsMenuItems(user) {
   if (!user) return []
   const role = String(user.role ?? '').toLowerCase()
@@ -67,9 +73,6 @@ function getSettingsMenuItems(user) {
     items.push({ label: 'Your Tickets', href: '/settings-tickets', icon: Ticket })
     items.push({ label: 'Membership', href: '/settings-membership', icon: CreditCard })
     items.push({ label: 'Your Transactions', href: '/transactions', icon: Receipt })
-  }
-  if (isWorker) {
-    items.push({ label: 'Your Transactions', href: '/settings-transactions', icon: Receipt })
   }
   if (isWorker && role === 'worker') {
     items.push({ label: 'Report Sick Animal', href: '/settings-health', icon: HeartPulse })
@@ -496,6 +499,8 @@ export default function Header() {
   const [workerUnreadCount, setWorkerUnreadCount] = useState(0)
   const [showWorkerBanner, setShowWorkerBanner] = useState(false)
 
+  const displayNavLinks = getNavLinksForUser(user)
+
   useEffect(() => {
     if (!user || user.role !== 'customer') return
     fetch(apiUrl('/api/my-notifications'), { credentials: 'include' })
@@ -863,7 +868,7 @@ export default function Header() {
 
       <nav className="hidden lg:block bg-zoo-dark h-12" aria-label="Main navigation">
         <div className="max-w-7xl mx-auto px-4 h-full flex items-center gap-8">
-          {navLinks.map((item) => (
+          {displayNavLinks.map((item) => (
             <div key={item.label} className="relative group h-full flex items-center">
               {item.href.startsWith('/') ? (
                 <Link
@@ -912,7 +917,7 @@ export default function Header() {
       {mobileOpen && (
         <div className="lg:hidden bg-card border-t border-border shadow-lg">
           <nav className="max-w-7xl mx-auto px-4 py-4 flex flex-col gap-4" aria-label="Mobile navigation">
-            {navLinks.map((item) => (
+            {displayNavLinks.map((item) => (
               <div key={item.label} className="flex flex-col">
                 {item.href.startsWith('/') ? (
                   <Link
